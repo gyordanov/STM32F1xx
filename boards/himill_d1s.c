@@ -68,9 +68,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.15-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.16-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.15"
+#define HIMILL_D1S_PLUGIN_VERSION "0.16"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -3031,15 +3031,29 @@ static status_code_t himill_user_command (char *line)
 // (optional stop) so the operator must explicitly issue cycle-start to
 // begin motion. Mirrors the grblHAL/Templates/my_plugin/Pause_on_SD_file_run
 // behaviour. Inlined here to keep board scaffolding self-contained.
-static void himill_stream_changed (stream_type_t type)
+//
+// grblHAL's stream refactor made on_stream_changed void(void); file input is
+// now detected with stream_is_file(). Fire only on the non-file -> file
+// transition: the sdcard plugin re-binds a running job to the newly selected
+// stream when a sender (dis)connects and then signals a stream change with the
+// file still active -- the pre-refactor core passed the new, non-file stream
+// type in that case, so a re-bind must not pause the running job.
+static void himill_stream_changed (void)
 {
-    if (on_stream_changed)
-        on_stream_changed(type);
+    static bool was_file = false;
+    bool is_file;
 
-    if (type == StreamType_SDCard) {
+    if (on_stream_changed)
+        on_stream_changed();
+
+    is_file = stream_is_file();
+
+    if (is_file && !was_file) {
         char m1[3] = "M1";
         gc_execute_block(m1);
     }
+
+    was_file = is_file;
 }
 
 // ---- Toolsetter cleaning before M6 ----

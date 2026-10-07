@@ -1,8 +1,8 @@
 diff --git a/fs_fatfs.c b/fs_fatfs.c
-index 851b283..e821f12 100644
+index a647d3e..25b6bea 100644
 --- a/fs_fatfs.c
 +++ b/fs_fatfs.c
-@@ -87,7 +87,8 @@ FLASHMEM static vfs_file_t *fs_open (const char *filename, const char *mode)
+@@ -110,7 +110,8 @@ FLASHMEM static vfs_file_t *fs_open (const char *filename, const char *mode)
              file = NULL;
          } else
              file->size = f_size((FIL *)&file->handle);
@@ -12,7 +12,7 @@ index 851b283..e821f12 100644
  
  #pragma GCC diagnostic pop
  
-@@ -282,6 +283,13 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
+@@ -314,6 +315,13 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
      }
  
      if(vfs_errno == 0) {
@@ -26,7 +26,7 @@ index 851b283..e821f12 100644
          struct tm tm  = {
              .tm_sec  = (f.ftime & 0x1f) << 1,
              .tm_min  = (f.ftime >> 5) & 0x3f,
-@@ -294,6 +302,7 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
+@@ -326,6 +334,7 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
          st->st_mtim = mktime(&tm);
  #else
          st->st_mtime = mktime(&tm);
@@ -35,7 +35,7 @@ index 851b283..e821f12 100644
      }
  
 diff --git a/fs_stream.c b/fs_stream.c
-index 6f4cc74..95e1588 100644
+index 46abfe7..0e36920 100644
 --- a/fs_stream.c
 +++ b/fs_stream.c
 @@ -21,6 +21,12 @@
@@ -51,7 +51,7 @@ index 6f4cc74..95e1588 100644
  #if FS_ENABLE
  
  #include <stdio.h>
-@@ -31,6 +37,8 @@
+@@ -32,6 +38,8 @@
  
  #include "grbl/report.h"
  #include "grbl/protocol.h"
@@ -60,7 +60,7 @@ index 6f4cc74..95e1588 100644
  #include "grbl/state_machine.h"
  #include "grbl/stream_file.h"
  #include "grbl/strutils.h"
-@@ -80,6 +88,7 @@ typedef struct
+@@ -82,6 +90,7 @@ typedef struct
      line_number_t line_number;
      uint8_t eol;
      bool scan_subs;
@@ -68,7 +68,7 @@ index 6f4cc74..95e1588 100644
  } file_t;
  
  static file_t file = {
-@@ -88,12 +97,171 @@ static file_t file = {
+@@ -90,11 +99,170 @@ static file_t file = {
      .pos = 0
  };
  
@@ -232,7 +232,6 @@ index 6f4cc74..95e1588 100644
 +
  static struct {
      uint8_t mounted;
-     vfs_st_mode_t mode;
  } fs = {};
  
 -static bool frewind = false, webui = false;
@@ -241,7 +240,7 @@ index 6f4cc74..95e1588 100644
  static io_stream_t active_stream;
  static driver_reset_ptr driver_reset = NULL;
  static on_realtime_report_ptr on_realtime_report;
-@@ -110,12 +278,16 @@ static on_vfs_unmount_ptr on_vfs_unmount;
+@@ -111,12 +279,28 @@ static on_vfs_unmount_ptr on_vfs_unmount;
  
  static void onCycleStart (void);
  static void stream_end_job (bool flush);
@@ -255,10 +254,22 @@ index 6f4cc74..95e1588 100644
  
 +#define file_readbuf_reset()
 +
- #if FS_ENABLE & FS_SDCARD
- FLASHMEM static status_code_t reclaim_sdcard_if_external (void)
++#if FS_ENABLE & FS_SDCARD
++FLASHMEM static status_code_t reclaim_sdcard_if_external (void)
++{
++    if(sdcard_is_released_to_external() && !sdcard_reclaim_from_external()) {
++        report_message("SD card owned externally", Message_Warning);
++        return Status_SDNotMounted;
++    }
++
++    return Status_OK;
++}
++#endif
++
+ static file_status_t filename_valid (char *filename)
  {
-@@ -190,11 +362,11 @@ static int scan_dir (char *path, uint_fast8_t depth, char *buf, bool filtered)
+     return strlen(filename) > 40 || strchr(filename, CMD_STATUS_REPORT_LEGACY) || strchr(filename, CMD_CYCLE_START_LEGACY) || strchr(filename, CMD_FEED_HOLD_LEGACY)
+@@ -178,11 +362,11 @@ static int scan_dir (char *path, uint_fast8_t depth, char *buf, bool filtered)
          subdirs |= depth > 0 && dirent->st_mode.directory && !dirent->st_mode.hidden;
  
          if(!(dirent->st_mode.directory || dirent->st_mode.hidden) && (status = filtered ? allowed(dirent->name, true) : filename_valid(dirent->name)) != Filename_Filtered) {
@@ -271,8 +282,8 @@ index 6f4cc74..95e1588 100644
 +        if(depth == 0 && dirent->st_mode.directory && !dirent->st_mode.hidden && format_file_list_entry(buf, path, false, dirent->name, "-1", ""))
              hal.stream.write(buf);
  
-         grbl.on_execute_realtime(state_get());
-@@ -267,7 +439,11 @@ FLASHMEM static bool file_open (char *filename)
+         task_execute(false);
+@@ -255,7 +439,11 @@ FLASHMEM static bool file_open (char *filename)
          file.size = st.st_size;
          file.pos = file.eol = 0;
          file.line_number = 1;
@@ -284,7 +295,7 @@ index 6f4cc74..95e1588 100644
          char *leafname = strrchr(filename, '/');
          strncpy(file.name, leafname ? leafname + 1 : filename, sizeof(file.name));
          file.name[sizeof(file.name) - 1] = '\0';
-@@ -281,16 +457,59 @@ FLASHMEM static void file_rewind (void)
+@@ -269,16 +457,59 @@ FLASHMEM static void file_rewind (void)
      vfs_seek(file.handle, 0);
      file.pos = file.eol = 0;
      file.line_number = 1;
@@ -345,7 +356,7 @@ index 6f4cc74..95e1588 100644
  
      if(c == ASCII_CR || c == ASCII_LF) {
          if(file.eol && c != file.eol)
-@@ -303,6 +522,21 @@ static int16_t file_read (void)
+@@ -291,9 +522,30 @@ static int16_t file_read (void)
      return (int16_t)c;
  }
  
@@ -367,7 +378,16 @@ index 6f4cc74..95e1588 100644
  FLASHMEM static status_code_t list_files (bool filtered)
  {
      char path[MAX_PATHLEN] = "", name[BUFLEN]; // NB! also used as work area when recursing directories
-@@ -320,6 +554,8 @@ FLASHMEM static status_code_t list_files (bool filtered)
++#if FS_ENABLE & FS_SDCARD
++    status_code_t retval;
++
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
+ 
+     vfs_getcwd(path, MAX_PATHLEN);
+ 
+@@ -302,6 +554,8 @@ FLASHMEM static status_code_t list_files (bool filtered)
  
  FLASHMEM static void stream_end_job (bool flush)
  {
@@ -376,7 +396,7 @@ index 6f4cc74..95e1588 100644
      file_close();
  
      if(grbl.on_program_completed == onProgramCompleted)
-@@ -351,19 +587,32 @@ FLASHMEM static void stream_end_job (bool flush)
+@@ -332,19 +586,32 @@ FLASHMEM static void stream_end_job (bool flush)
      if(flush)                                                           // Flush input buffer?
          hal.stream.reset_read_buffer();                                 // Yes, do it.
  
@@ -384,7 +404,7 @@ index 6f4cc74..95e1588 100644
 +    frewind = false;
  
      if(grbl.on_stream_changed)
-         grbl.on_stream_changed(hal.stream.type);
+         grbl.on_stream_changed();
  }
  
 +static void stream_abort_on_error (void)
@@ -411,7 +431,7 @@ index 6f4cc74..95e1588 100644
  
      if(file.handle) {
  
-@@ -372,7 +621,13 @@ static int32_t stream_read (void)
+@@ -353,7 +620,13 @@ static int32_t stream_read (void)
  
          if(c == SERIAL_NO_DATA) { // EOF, error reading or grblHAL problem
  
@@ -426,7 +446,7 @@ index 6f4cc74..95e1588 100644
                  hal.stream.state.m98_macro_prescan = file.scan_subs = false;
                  file_rewind();
                  state_set(STATE_IDLE);
-@@ -388,6 +643,9 @@ static int32_t stream_read (void)
+@@ -369,6 +642,9 @@ static int32_t stream_read (void)
          grbl.report.feedback_message(Message_ProgramEnd);
      }
  
@@ -436,7 +456,7 @@ index 6f4cc74..95e1588 100644
      return c;
  }
  
-@@ -426,10 +684,10 @@ static status_code_t trap_status_messages (status_code_t status_code)
+@@ -407,10 +683,10 @@ static status_code_t trap_status_messages (status_code_t status_code)
      else if(status_code != Status_OK) {
  
          // TODO: all errors should terminate job?
@@ -450,23 +470,22 @@ index 6f4cc74..95e1588 100644
          stream_end_job(true);
          grbl.report.status_message(status_code);
      }
-@@ -550,24 +808,22 @@ FLASHMEM static void stream_changed (stream_type_t type)
+@@ -531,23 +807,21 @@ FLASHMEM static void stream_changed (void)
  {
-     if(type != StreamType_File && file.handle != NULL) {
+     if(!stream_is_file() && file.handle != NULL) {
  
 -        // Reconnect from WebUI?
--        if(webui && (type != StreamType_WebSocket || hal.stream.state.webui_connected)) {
+-        if(webui && (hal.stream.type != StreamType_WebSocket || hal.stream.state.webui_connected)) {
 -            active_stream.set_enqueue_rt_handler(enqueue_realtime_command); // Restore previous real time handler,
 -            memcpy(&active_stream, &hal.stream, sizeof(io_stream_t));       // save current stream pointers
--            hal.stream.read = read_redirected;                              // then redirect to read from file instead
--            stream_set_type(StreamType_File, file.handle);                  // ...
+-            stream_set_file(file.handle, read_redirected);                  // then redirect to read from file instead
 -
 -            if(hal.stream.suspend_read)                                     // If active stream support tool change suspend
 -                hal.stream.suspend_read = stream_suspend;                   // then we do as well
 -            else                                                            //
 -                hal.stream.suspend_read = NULL;                             // else not
 -
--            if(type == StreamType_WebSocket)                                                        // If WebUI came back online
+-            if(hal.stream.type == StreamType_WebSocket)                                             // If WebUI came back online
 -                enqueue_realtime_command = hal.stream.set_enqueue_rt_handler(drop_input_stream);    // restore normal operation
 -            else                                                                                    // else
 -                enqueue_realtime_command = hal.stream.set_enqueue_rt_handler(check_input_stream);   // check for stream takeover
@@ -476,41 +495,42 @@ index 6f4cc74..95e1588 100644
 +        // current stream for realtime commands while file input remains active.
 +        active_stream.set_enqueue_rt_handler(enqueue_realtime_command); // Restore previous real time handler,
 +        memcpy(&active_stream, &hal.stream, sizeof(io_stream_t));       // save current stream pointers
-+        hal.stream.read = read_redirected;                              // then redirect to read from file instead
-+        stream_set_type(StreamType_File, file.handle);                  // ...
++        stream_set_file(file.handle, read_redirected);                  // then redirect to read from file instead
 +
 +        if(hal.stream.suspend_read)                                     // If active stream support tool change suspend
 +            hal.stream.suspend_read = stream_suspend;                   // then we do as well
 +        else                                                            //
 +            hal.stream.suspend_read = NULL;                             // else not
 +
-+        if(type == StreamType_WebSocket)                                                        // If WebSocket is active
++        if(hal.stream.type == StreamType_WebSocket)                                             // If WebSocket is active
 +            enqueue_realtime_command = hal.stream.set_enqueue_rt_handler(drop_input_stream);    // restore normal operation
 +        else                                                                                    // else
 +            enqueue_realtime_command = hal.stream.set_enqueue_rt_handler(check_input_stream);   // check for stream takeover
      }
  
      if(on_stream_changed)
-@@ -579,25 +835,30 @@ FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)
+@@ -559,22 +833,32 @@ FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)
      vfs_stat_t st;
      status_code_t retval = Status_Unhandled;
  
+-    if(!fs.mounted)
 +    d1s_sddbg_msg("F0");
 +
- #if FS_ENABLE & FS_SDCARD
-     if((retval = reclaim_sdcard_if_external()) != Status_OK)
-         return retval;
- #endif
- 
--    if(!fs.mounted)
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
 +    if(!fs.mounted) {
 +        d1s_sddbg_msg("F1");
-         retval = Status_SDNotMounted;
+         retval = Status_FsNotMounted;
 -    else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
 +    } else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE)) {
 +        d1s_sddbg_msg("F2");
          retval = Status_SystemGClock;
 +    }
+ //    else if(file.handle)
+ //        retval = nesting not allowed;
      else if(fname && vfs_stat(fname, &st) == 0) {
  
 -        if(st.st_mode.directory)
@@ -527,7 +547,7 @@ index 6f4cc74..95e1588 100644
              if(!(grbl.on_file_open && (retval = grbl.on_file_open(fname, file.handle, true)) == Status_OK)) {
  
                  memcpy(&active_stream, &hal.stream, sizeof(io_stream_t));   // Save current stream pointers
-@@ -635,11 +896,18 @@ FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)
+@@ -611,11 +895,18 @@ FLASHMEM status_code_t stream_file (sys_state_t state, char *fname)
                  }
  
                  retval = Status_OK;
@@ -548,8 +568,94 @@ index 6f4cc74..95e1588 100644
  
      return retval;
  }
-@@ -848,7 +1116,8 @@ FLASHMEM static void onReset (void)
-     if(hal.stream.type == StreamType_File && active_stream.type != StreamType_Null) {
+@@ -661,6 +952,11 @@ FLASHMEM static status_code_t cmd_to_output (sys_state_t state, char *args)
+ {
+     status_code_t retval = Status_Unhandled;
+ 
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
+     if(!fs.mounted)
+         retval = Status_FsNotMounted;
+     else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
+@@ -700,6 +996,11 @@ FLASHMEM static status_code_t cmd_cwd (sys_state_t state, char *args)
+ {
+     status_code_t retval = Status_Unhandled;
+ 
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
+     if(args) {
+ 
+         vfs_stat_t st;
+@@ -727,6 +1028,12 @@ FLASHMEM static status_code_t cmd_cwd (sys_state_t state, char *args)
+ FLASHMEM static status_code_t cmd_format (sys_state_t state, char *args)
+ {
+     status_code_t status = Status_InvalidStatement;
++#if FS_ENABLE & FS_SDCARD
++    status_code_t retval;
++
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
+ 
+     vfs_drives_t *dh;
+ 
+@@ -753,6 +1060,12 @@ FLASHMEM static status_code_t cmd_format (sys_state_t state, char *args)
+ FLASHMEM static status_code_t cmd_mount_info (sys_state_t state, char *args)
+ {
+     vfs_drives_t *dh;
++#if FS_ENABLE & FS_SDCARD
++    status_code_t retval;
++
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
+ 
+     if((dh = vfs_drives_open())) {
+         vfs_drive_t *drive;
+@@ -782,6 +1095,11 @@ FLASHMEM static status_code_t cmd_unlink (sys_state_t state, char *args)
+ {
+     status_code_t retval = Status_Unhandled;
+ 
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
+     if(!fs.mounted)
+         retval = Status_FsNotMounted;
+     else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
+@@ -796,6 +1114,11 @@ FLASHMEM static status_code_t cmd_mkdir (sys_state_t state, char *args)
+ {
+     status_code_t retval = Status_Unhandled;
+ 
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
+     if(!fs.mounted)
+         retval = Status_FsNotMounted;
+     else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
+@@ -810,6 +1133,11 @@ FLASHMEM static status_code_t cmd_rmdir (sys_state_t state, char *args)
+ {
+     status_code_t retval = Status_Unhandled;
+ 
++#if FS_ENABLE & FS_SDCARD
++    if((retval = reclaim_sdcard_if_external()) != Status_OK)
++        return retval;
++#endif
++
+     if(!fs.mounted)
+         retval = Status_FsNotMounted;
+     else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
+@@ -827,7 +1155,8 @@ FLASHMEM static void onReset (void)
+     if(stream_is_file() && active_stream.type != StreamType_Null) {
          if(file.line_number) {
              char buf[70];
 -            sprintf(buf, "Reset during streaming of file at line: " UINT32FMT, file.line_number);
@@ -558,7 +664,7 @@ index 6f4cc74..95e1588 100644
              report_message(buf, Message_Plain);
          } else if(frewind)
              grbl.report.feedback_message(Message_None);
-@@ -903,7 +1172,13 @@ FLASHMEM static void onReportOptions (bool newopt)
+@@ -881,7 +1210,13 @@ FLASHMEM static void onReportOptions (bool newopt)
  
  FLASHMEM static void onFsUnmount (const char *path)
  {
@@ -573,7 +679,7 @@ index 6f4cc74..95e1588 100644
  
      if(on_vfs_unmount)
          on_vfs_unmount(path);
-@@ -913,7 +1188,13 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
+@@ -891,7 +1226,12 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
  {
      if(!mode.hidden) {
  
@@ -584,33 +690,66 @@ index 6f4cc74..95e1588 100644
 +            fs.mounted++;
 +            root_fs_mounted = true;
 +        }
-+
-         fs.mode = mode;
  
          if(driver_reset == NULL) {
-@@ -955,13 +1236,13 @@ FLASHMEM void fs_stream_init (void)
+ 
+@@ -910,22 +1250,22 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
+ FLASHMEM void fs_stream_init (void)
+ {
+     PROGMEM static const sys_command_t sdcard_command_list[] = {
+-        {"F", cmd_file_filtered, {}, {
+-            .str = "list files, filtered"
++        {"F", cmd_file_filtered, {}, SDCARD_COMMAND_HELP(
++            "list files, filtered"
+          ASCII_EOL "$F=<filename> - run file"
+-        } },
+-        {"F+", cmd_file_all, {}, { .str = "$F+ - list all files" } },
+-        {"FR", cmd_rewind, { .noargs = On }, { .str = "enable rewind mode for next file to run" } },
++        ) },
++        {"F+", cmd_file_all, {}, SDCARD_COMMAND_HELP("$F+ - list all files") },
++        {"FR", cmd_rewind, { .noargs = On }, SDCARD_COMMAND_HELP("enable rewind mode for next file to run") },
+     #if (FF_FS_READONLY == 0 && FF_FS_MINIMIZE == 0) || (FS_ENABLE & FS_LFS)
+-        {"FD", cmd_unlink, {}, { .str = "$FD=<filename> - delete file" } },
+-        {"FMD", cmd_mkdir, {}, { .str = "$FMD=<path> - create directory" } },
+-        {"FRD", cmd_rmdir, {}, { .str = "$FRD=<path> - remove empty directory" } },
++        {"FD", cmd_unlink, {}, SDCARD_COMMAND_HELP("$FD=<filename> - delete file") },
++        {"FMD", cmd_mkdir, {}, SDCARD_COMMAND_HELP("$FMD=<path> - create directory") },
++        {"FRD", cmd_rmdir, {}, SDCARD_COMMAND_HELP("$FRD=<path> - remove empty directory") },
+     #endif
+-        {"FF", cmd_format, {}, { .str = "$FF=yes - format file system" } },
+-        {"F<", cmd_to_output, {}, { .str = "$F<=<filename> - dump file to output" } },
+-        {"FI", cmd_mount_info, { .noargs = On }, { .str = "output mount information" } },
+-        {"CWD", cmd_cwd, {}, { .str = "$CWD=<path> - set current working directory" } },
+-        {"PWD", cmd_cwd, { .noargs = On }, { .str = "output current working directory" } }
++        {"FF", cmd_format, {}, SDCARD_COMMAND_HELP("$FF=yes - format file system") },
++        {"F<", cmd_to_output, {}, SDCARD_COMMAND_HELP("$F<=<filename> - dump file to output") },
++        {"FI", cmd_mount_info, { .noargs = On }, SDCARD_COMMAND_HELP("output mount information") },
++        {"CWD", cmd_cwd, {}, SDCARD_COMMAND_HELP("$CWD=<path> - set current working directory") },
++        {"PWD", cmd_cwd, { .noargs = On }, SDCARD_COMMAND_HELP("output current working directory") }
+     };
+ 
+     static sys_commands_t sdcard_commands = {
+@@ -934,12 +1274,12 @@ FLASHMEM void fs_stream_init (void)
      };
  
      PROGMEM static const status_detail_t status_detail[] = {
--        { Status_FileReadError, "File delete failed." },
 -        { Status_FsFailedOpenDir, "Directory listing failed." },
 -        { Status_FSDirNotFound, "Directory not found." },
--        { Status_SDNotMounted, "SD Card not mounted." },
 -        { Status_FsNotMounted, "File system not mounted." },
 -        { Status_FsReadOnly, "File system is read only." },
--        { Status_FsFormatFailed, "File system format failed." }
-+        { Status_FileReadError, SDCARD_STATUS_DESCRIPTION("File delete failed.") },
+-        { Status_FsFormatFailed, "File system format failed." },
+-        { Status_FileDeleteFailed, "Delete failed." }
 +        { Status_FsFailedOpenDir, SDCARD_STATUS_DESCRIPTION("Directory listing failed.") },
 +        { Status_FSDirNotFound, SDCARD_STATUS_DESCRIPTION("Directory not found.") },
-+        { Status_SDNotMounted, SDCARD_STATUS_DESCRIPTION("SD Card not mounted.") },
 +        { Status_FsNotMounted, SDCARD_STATUS_DESCRIPTION("File system not mounted.") },
 +        { Status_FsReadOnly, SDCARD_STATUS_DESCRIPTION("File system is read only.") },
-+        { Status_FsFormatFailed, SDCARD_STATUS_DESCRIPTION("File system format failed.") }
++        { Status_FsFormatFailed, SDCARD_STATUS_DESCRIPTION("File system format failed.") },
++        { Status_FileDeleteFailed, SDCARD_STATUS_DESCRIPTION("Delete failed.") }
      };
  
      static error_details_t error_details = {
 diff --git a/macros.c b/macros.c
-index b98bf09..2a8d6b6 100644
+index 4de0373..0f96394 100644
 --- a/macros.c
 +++ b/macros.c
 @@ -31,6 +31,7 @@
@@ -634,26 +773,7 @@ index b98bf09..2a8d6b6 100644
          report_message(msg, Message_Warning);
  
          end_macro(true);
-@@ -215,12 +220,16 @@ FLASHMEM static status_code_t macro_execute (macro_id_t macro_id, line_number_t
-             char filename[32];
- 
- #if LITTLEFS_ENABLE == 1
--            sprintf(filename, "/littlefs/P%d.macro", macro_id);
-+            strcpy(filename, "/littlefs/P");
-+            strcat(filename, uitoa(macro_id));
-+            strcat(filename, ".macro");
- 
-             if((status = macro_start(filename, macro_id, repeats, !args.$)) != Status_Handled)
- #endif
-             {
--                sprintf(filename, "/P%d.macro", macro_id);
-+                strcpy(filename, "/P");
-+                strcat(filename, uitoa(macro_id));
-+                strcat(filename, ".macro");
- 
-                 status = macro_start(filename, macro_id, repeats, !args.$);
-             }
-@@ -392,16 +401,23 @@ FLASHMEM void fs_macros_init (void)
+@@ -381,16 +386,23 @@ FLASHMEM void fs_macros_init (void)
          { Setting_MacroATC_Options, Group_Toolchange, "Macro ATC options", NULL, Format_Bitfield, "Execute M6T0,Fail M6 if tc.macro not found", NULL, NULL, Setting_IsExtended, &settings.macro_atc_flags.value, NULL },
      };
  
@@ -674,11 +794,11 @@ index b98bf09..2a8d6b6 100644
 +        .descriptions = NULL,
 +        .n_descriptions = 0,
 +#endif
-         .restore = macro_settings_restore,
          .save = settings_write_global
      };
+ 
 diff --git a/sdcard.c b/sdcard.c
-index e256028..bb95963 100644
+index d3b5d49..c627116 100644
 --- a/sdcard.c
 +++ b/sdcard.c
 @@ -21,6 +21,12 @@
@@ -694,9 +814,18 @@ index e256028..bb95963 100644
  #if FS_ENABLE & FS_SDCARD
  
  #include <stdio.h>
-@@ -59,6 +65,11 @@ static on_report_options_ptr on_report_options;
+@@ -43,7 +49,7 @@
+ /* uses fatfs - http://www.elm-chan.org/fsw/ff/00index_e.html */
+ 
+ static fatfs_dev_t device = {0};
+-static bool mount_changed = false, realtime_report_subscribed = false, sd_detectable = false;
++static bool mount_changed = false, realtime_report_subscribed = false, sd_detectable = false, released_to_external = false;
+ static xbar_t *detect_pin = NULL;
+ static sdcard_events_t sdcard;
+ static on_realtime_report_ptr on_realtime_report;
+@@ -51,12 +57,20 @@ static on_report_options_ptr on_report_options;
  static driver_setup_ptr driver_setup;
- static settings_changed_ptr settings_changed;
+ static settings_changed_ptr on_settings_changed;
  
 +#if defined(BOARD_HIMILL_D1S)
 +extern void diskio_d1s_release_to_external (void);
@@ -705,34 +834,57 @@ index e256028..bb95963 100644
 +
  static void onRealtimeReport (stream_write_ptr stream_write, report_tracking_flags_t report);
  
- #ifdef __MSP432E401Y__
-@@ -159,8 +170,12 @@ FLASHMEM bool sdcard_release_to_external (void)
+ FLASHMEM static bool sdcard_mount (void)
  {
-     released_to_external = false;
+     static FATFS *fs = NULL;
  
--    if(sdcard_unmount())
++    if(released_to_external)
++        return false;
++
+     bool is_mounted = !!device.fs;
+ 
+     if(sdcard.on_mount) {
+@@ -98,7 +112,7 @@ FLASHMEM static bool sdcard_mount (void)
+ 
+ FLASHMEM static void sdcard_auto_mount (void *data)
+ {
+-    if(settings.fs_options.sd_mount_on_boot && device.fs == NULL && !sdcard_mount())
++    if(settings.fs_options.sd_mount_on_boot && !released_to_external && device.fs == NULL && !sdcard_mount())
+         report_message("SD card automount failed", Message_Info);
+ }
+ 
+@@ -123,9 +137,72 @@ static bool sdcard_unmount (void)
+     return device.fs == NULL;
+ }
+ 
++FLASHMEM bool sdcard_release_to_external (void)
++{
++    released_to_external = false;
++
 +    if(sdcard_unmount()) {
 +#if defined(BOARD_HIMILL_D1S)
 +        diskio_d1s_release_to_external();
 +#endif
-         released_to_external = true;
++        released_to_external = true;
 +    }
- 
-     return released_to_external;
- }
-@@ -171,8 +186,27 @@ FLASHMEM bool sdcard_reclaim_from_external (void)
-         if(sdcard.on_reclaim && !sdcard.on_reclaim())
-             return false;
- 
++
++    return released_to_external;
++}
++
++FLASHMEM bool sdcard_reclaim_from_external (void)
++{
++    if(released_to_external) {
++        if(sdcard.on_reclaim && !sdcard.on_reclaim())
++            return false;
++
 +#if defined(BOARD_HIMILL_D1S)
 +        diskio_d1s_prepare_reclaim();
 +#endif
-         released_to_external = false;
--    }
-+    } else if(fatfs != NULL)
++        released_to_external = false;
++    } else if(device.fs != NULL)
 +        return true;    // grbl already owns a mounted card — don't re-mount it. A
 +                        // re-mount during the post-write SD-busy window can fail
-+                        // (NULLing fatfs), surfacing to ESP3D as [D1SP:ERR:mount].
++                        // (NULLing device.fs), surfacing to ESP3D as [D1SP:ERR:mount].
 +
 +    return sdcard_mount();
 +}
@@ -746,25 +898,56 @@ index e256028..bb95963 100644
 +    diskio_d1s_prepare_reclaim();
 +#endif
 +    released_to_external = false;
- 
-     return sdcard_mount();
- }
-@@ -189,6 +223,14 @@ FLASHMEM void sdcard_set_reclaim_callback (on_reclaim_ptr on_reclaim)
- 
++
++    return sdcard_mount();
++}
++
++FLASHMEM bool sdcard_is_released_to_external (void)
++{
++    return released_to_external;
++}
++
++FLASHMEM void sdcard_set_reclaim_callback (on_reclaim_ptr on_reclaim)
++{
++    sdcard.on_reclaim = on_reclaim;
++}
++
  FLASHMEM static status_code_t sd_cmd_mount (sys_state_t state, char *args)
  {
+-    return sdcard_mount() ? Status_OK : Status_SDMountError;
 +    // $FM is a no-op when grblHAL already holds a mounted card: return OK
 +    // immediately rather than forcing a re-mount. On the D1S a forced re-mount
 +    // can stall behind SD-busy right after an HTTP transfer and drop the ok,
 +    // which aborts the sender's run. Only reclaim/mount when the card was
 +    // actually released to ESP3D, or is not mounted yet.
-+    if(!released_to_external && fatfs != NULL)
++    if(!released_to_external && device.fs != NULL)
 +        return Status_OK;
 +
-     return sdcard_reclaim_from_external() ? Status_OK : Status_SDMountError;
++    return sdcard_reclaim_from_external() ? Status_OK : Status_SDMountError;
  }
  
-@@ -292,8 +334,8 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
+ FLASHMEM static status_code_t sd_cmd_unmount (sys_state_t state, char *args)
+@@ -137,7 +214,7 @@ FLASHMEM static void sd_detect (void *mount)
+ {
+     if((uint32_t)mount == 0)
+         sdcard_unmount();
+-    else if(device.fs == NULL)
++    else if(!released_to_external && device.fs == NULL)
+         sdcard_mount();
+ }
+ 
+@@ -218,8 +295,8 @@ FLASHMEM static void onReportOptions (bool newopt)
+ FLASHMEM sdcard_events_t *sdcard_init (void)
+ {
+     PROGMEM static const sys_command_t sdcard_command_list[] = {
+-        {"FM", sd_cmd_mount, { .noargs = On }, { .str = "mount SD card" } },
+-        {"FU", sd_cmd_unmount, { .noargs = On }, { .str = "unmount SD card" } }
++        {"FM", sd_cmd_mount, { .noargs = On }, SDCARD_COMMAND_HELP("mount SD card") },
++        {"FU", sd_cmd_unmount, { .noargs = On }, SDCARD_COMMAND_HELP("unmount SD card") }
+     };
+ 
+     static sys_commands_t sdcard_commands = {
+@@ -228,8 +305,8 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
      };
  
      PROGMEM static const status_detail_t status_detail[] = {
@@ -775,15 +958,66 @@ index e256028..bb95963 100644
      };
  
      static error_details_t error_details = {
+@@ -254,7 +331,7 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
+ 
+ FLASHMEM FATFS *sdcard_getfs (void)
+ {
+-    if(device.fs == NULL)
++    if(!released_to_external && device.fs == NULL)
+         sdcard_mount();
+ 
+     return device.fs;
 diff --git a/sdcard.h b/sdcard.h
-index 2083e34..b6a8420 100644
+index 73c84d7..621e996 100644
 --- a/sdcard.h
 +++ b/sdcard.h
-@@ -67,6 +67,7 @@ void sdcard_early_mount (void);
- void sdcard_set_reclaim_callback (on_reclaim_ptr on_reclaim);
- bool sdcard_release_to_external (void);
- bool sdcard_reclaim_from_external (void);
+@@ -25,6 +25,12 @@
+ #include "grbl/hal.h"
+ #include "grbl/platform.h"
+ 
++#ifdef NO_COMMAND_HELP
++  #define SDCARD_COMMAND_HELP(text) { .str = NULL }
++#else
++  #define SDCARD_COMMAND_HELP(text) { .str = text }
++#endif
++
+ #if FS_ENABLE & FS_SDCARD
+ 
+ #include "fs_stream.h"
+@@ -47,10 +53,12 @@
+ 
+ typedef char *(*on_mount_ptr)(FATFS **fs);
+ typedef bool (*on_unmount_ptr)(FATFS **fs);
++typedef bool (*on_reclaim_ptr)(void);
+ 
+ typedef struct {
+     on_mount_ptr on_mount;
+     on_unmount_ptr on_unmount;
++    on_reclaim_ptr on_reclaim;
+ } sdcard_events_t;
+ 
+ typedef stream_job_t sdcard_job_t;
+@@ -62,5 +70,10 @@ sdcard_events_t *sdcard_init (void);
+ FATFS *sdcard_getfs (void);
+ void sdcard_detect (bool mount);
+ void sdcard_early_mount (void);
++void sdcard_set_reclaim_callback (on_reclaim_ptr on_reclaim);
++bool sdcard_release_to_external (void);
++bool sdcard_reclaim_from_external (void);
 +bool sdcard_reclaim_from_external_done (void);
- bool sdcard_is_released_to_external (void);
++bool sdcard_is_released_to_external (void);
  
  #endif // FS_ENABLE & FS_SDCARD
+diff --git a/ymodem.c b/ymodem.c
+index edba408..a40654d 100644
+--- a/ymodem.c
++++ b/ymodem.c
+@@ -496,7 +496,7 @@ FLASHMEM static status_code_t upload (sys_state_t state, char *args)
+ FLASHMEM void ymodem_init (void)
+ {
+     PROGMEM static const sys_command_t ymodem_command_list[] = {
+-        {"YUP", upload, {}, { .str = "$YUP=<filename> - upload file with YMODEM" } },
++        {"YUP", upload, {}, SDCARD_COMMAND_HELP("$YUP=<filename> - upload file with YMODEM") },
+     };
+ 
+     static sys_commands_t ymodem_commands = {

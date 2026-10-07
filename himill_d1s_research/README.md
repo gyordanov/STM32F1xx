@@ -32,7 +32,9 @@ starting point for any future debugging session.
 - `grbl_d1s_submodule_current.patch`, `keypad_d1s_submodule_current.patch`,
   `sdcard_d1s_submodule_current.patch` — current local submodule diffs kept
   in the parent repo so the D1S firmware can be rebuilt without depending
-  on pushed submodule forks.
+  on pushed submodule forks. Since plugin v0.16 they are cut against the
+  grblHAL 2026-10 pins (grbl c3a887e, keypad c349330, sdcard d0fe753); see
+  `submodule_patch_convention.md` for the base intent.
 - `grblhal_setting_descriptions.json` — exported `setting_descr_t`
   defaults for sender-side fallback when firmware is built with
   `NO_SETTINGS_DESCRIPTIONS`; keeps preprocessor-gated variants and

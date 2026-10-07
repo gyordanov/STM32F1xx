@@ -229,7 +229,17 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
     case CDC_SET_CONTROL_LINE_STATE:
         usb_linestate.pin.value = pbuf[2];
         usb_linestate.timestamp = hal.get_elapsed_ticks();
+#ifdef BOARD_HIMILL_D1S
+        // D1S: the board mux (boards/himill_d1s.c) polls DTR itself and
+        // suppresses grblHAL's DTR-triggered welcome banner (phantom DTR edges
+        // produced spurious banners); only forward to an installed client hook.
+        if(hal.stream.state.is_usb && hal.stream.on_linestate_changed) {
+            io_stream_properties_t prop = { .type = StreamType_Serial, .instance = 0, .flags.is_usb = On };
+            hal.stream.on_linestate_changed(&prop, usb_linestate.pin);
+        }
+#else
         stream_usb_linestate_changed(0, usb_linestate.pin);
+#endif
     break;
 
     case CDC_SEND_BREAK:
