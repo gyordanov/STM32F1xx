@@ -57,13 +57,19 @@ Then make sure the parent commit tracks:
   stream API: `stream_set_file()` / `stream_is_file()`).
   `sdcard_1f7c372_gitlink_base.patch` is kept only as a historical ingredient.
 - D1S `$453` MPG gate and related grbl/keypad/sdcard changes live in cumulative patches.
+- v0.16 builds with `NGC_EXPRESSIONS_ENABLE=0` (flash); v0.15 is the last
+  NGC-capable release. The cumulative patches still carry NGC-era hunks that are
+  inert with NGC off (e.g. sdcard macros.c descriptions guard), so re-enabling
+  NGC later only needs the build flag plus flash.
 - F1 flash strip-down conventions (all in the cumulative patches):
   `NO_ALARM_ERROR_DESCRIPTIONS` (alarm/status prose incl. sdcard),
   `NO_COMMAND_HELP` (core `$HELP` prose; since v0.16 also the sdcard plugin's
   `$F`/`$FM`/`$YUP`... help via `SDCARD_COMMAND_HELP`), `NO_SETTINGS_DESCRIPTIONS`,
   `VFS_NO_MTIME`/`FATFS_NO_MTIME`, and avoiding heavy libc pulls
-  (no `*printf` in `onNamedSubError`/`onG65MacroError`/fs_stream, `sqrtf`
-  instead of `hypotf` in `mc_arc`).
+  (no `*printf` in `onG65MacroError`/fs_stream). The 2026-10 port briefly
+  also patched `onNamedSubError` (snprintf) and `mc_arc` (hypotf->sqrtf);
+  both were dropped again in v0.16 once NGC was turned off (onNamedSubError
+  is compiled out without NGC; the flash is no longer needed).
 - Dropped on the 2026-10 port because upstream rewrote the code:
   ngc_flowctrl.c named-sub filename `sprintf`->`strcpy` and sdcard macros.c
   `P<n>.macro` filename `sprintf`->`uitoa` (both now use `vfs_locate_file`

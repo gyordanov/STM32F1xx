@@ -737,48 +737,6 @@ index 0bc779b..d8534dc 100644
      report_message(buf, Message_Info);
  
      if(args && (*args == 'r' || *args == 'R'))
-diff --git a/motion_control.c b/motion_control.c
-index 0ed3765..0325ba9 100644
---- a/motion_control.c
-+++ b/motion_control.c
-@@ -280,7 +280,9 @@ status_code_t mc_arc (float *target, plan_line_data_t *pl_data, float *position,
-         // Multiply inverse feed_rate to compensate for the fact that
-         // this movement is approximated by a number of discrete segments.
-         if(pl_data->condition.inverse_time) {
--            pl_data->feed_rate *= hypotf(angular_travel * radius, target[plane.axis_linear] - position[plane.axis_linear]);
-+            // sqrtf instead of hypotf: keeps libm's hypotf (~600 B) out of the D1S flash image.
-+            float arc_len = angular_travel * radius, lin_len = target[plane.axis_linear] - position[plane.axis_linear];
-+            pl_data->feed_rate *= sqrtf(arc_len * arc_len + lin_len * lin_len);
-             pl_data->condition.inverse_time = Off; // Force as feed absolute mode over arc segments.
-         }
- 
-diff --git a/ngc_flowctrl.c b/ngc_flowctrl.c
-index 8d15cb8..8321460 100644
---- a/ngc_flowctrl.c
-+++ b/ngc_flowctrl.c
-@@ -33,6 +33,7 @@
- #include "ngc_expr.h"
- #include "ngc_params.h"
- #include "ngc_flowctrl.h"
-+#include "nuts_bolts.h"
- #include "stream_file.h"
- //#include "string_registers.h"
- 
-@@ -406,8 +407,12 @@ FLASHMEM static status_code_t onNamedSubError (status_code_t status)
-                 char *name, msg[100];
-                 closing = true;
-                 if((name = ngc_string_param_get((ngc_string_id_t)o_label))) {
--                    int len = snprintf(msg, sizeof(msg) - 10, "error %d in named sub %s", (uint8_t)status, name);
--                    report_message(strcat(msg, len >= sizeof(msg) - 11 ? "*.macro" : ".macro)"), Message_Warning);
-+                    // No printf: keeps newlib's *printf family out of the D1S flash image.
-+                    size_t len = strlen(strcat(strcat(strcpy(msg, "error "), uitoa((uint8_t)status)), " in named sub "));
-+                    bool truncated = strlen(name) > sizeof(msg) - 11 - len;
-+                    strncpy(msg + len, name, sizeof(msg) - 11 - len);
-+                    msg[sizeof(msg) - 11] = '\0';
-+                    report_message(strcat(msg, truncated ? "*.macro" : ".macro"), Message_Warning);
-                 }
-             }
- 
 diff --git a/ngc_params.c b/ngc_params.c
 index e4d74b7..79fefde 100644
 --- a/ngc_params.c

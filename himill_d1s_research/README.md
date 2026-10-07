@@ -4,6 +4,19 @@ This folder collects everything learned during the bring-up of grblHAL on
 the HiMill D1S CNC controller (2026-04-24 to 2026-05-12). Use it as the
 starting point for any future debugging session.
 
+## Plugin version notes
+
+- **v0.16** (grblHAL upstream 2026-10 port, NOT hardware-tested): NGC
+  expressions disabled (`NGC_EXPRESSIONS_ENABLE=0`, flash: the new core
+  overflowed the 225,280 B app region by ~2.5 KB with them). **v0.15 is the
+  last NGC-capable D1S release.** Sender features that need NGC (ncSender
+  NGC macros/probing, `#<named>` / `#n=` / `[expr]` G-code, O-word
+  flow control, `tc.macro` ATC) are unsupported. Numbered parameters still
+  exist internally and are readable with `$#` / `$#=<n|name>`; built-in
+  `G65 P1..P7` (incl. `G65 P5 Qn` probe select), `M98`/`M99` and plain
+  `G65 P<n>` SD macros still work. Build: 214,372 B linked, 10,908 B free.
+- **v0.15**: last release on the pre-2026-10 core, NGC expressions on.
+
 ## Hardware in scope
 
 - **MCU:** STM32F103RCT6 (LQFP-64, 256 KB flash, 48 KB SRAM, 8 MHz HSE)
@@ -373,7 +386,7 @@ Current `[env:himill_d1s]` flags worth knowing:
 | `ROTATION_ENABLE` | 1 | A axis as rotary |
 | `MINIMIZE_PROBE_OVERSHOOT` | 1 | Probe accuracy |
 | `NO_SETTINGS_DESCRIPTIONS` | 1 | Strip long core setting descriptions from `$ESH` / per-setting help |
-| `NGC_EXPRESSIONS_ENABLE` | 1 | Enable NGC parameter expressions for probing macros |
+| `NGC_EXPRESSIONS_ENABLE` | 0 | Off since v0.16 (flash); v0.15 was the last NGC-capable build |
 | `SDCARD_ENABLE` | 1 | $F, $FM |
 | `RGB_LED_ENABLE` | 2 | WS2812 state LEDs plus M150 plugin |
 | `VECT_TAB_OFFSET` | 0x8000 | Match HiMill bootloader's app entry |
@@ -506,6 +519,9 @@ the HiMill app offset plus EEPROM emulation. The current expression-enabled
 `firmware.bin` is 223,716 bytes, leaving 1,564 bytes of real flash headroom.
 
 ### NGC_EXPRESSIONS_ENABLE — fits with setting descriptions stripped
+
+> Historical (v0.15 and earlier, pre-2026-10 core). Since v0.16 NGC
+> expressions are OFF: the 2026-10 core does not fit with them.
 
 The grblHAL feature flag `NGC_EXPRESSIONS_ENABLE` (parameter expressions
 like `#1 = 5` and `[#1 + 2]`) now fits without disabling RGB, macros,
