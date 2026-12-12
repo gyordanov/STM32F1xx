@@ -68,9 +68,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.16-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.17-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.16"
+#define HIMILL_D1S_PLUGIN_VERSION "0.17"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -1542,7 +1542,7 @@ static int8_t button_pc4_progress_lit = -1;   // front-strip progress-bar pixels
 
 static bool himill_prepare_toolchange_button (sys_state_t state)
 {
-    if (state != STATE_TOOL_CHANGE || !gc_state.tool_change)
+    if (state != STATE_TOOL_CHANGE || !gc_state.flags.tool_change)
         return true;
 
 #ifndef HIMILL_SKIP_MUX
@@ -1550,7 +1550,7 @@ static bool himill_prepare_toolchange_button (sys_state_t state)
     // ack is processed, grblHAL has not installed the cycle-start trap that
     // runs the toolsetter probe. If the sender disconnects before the ack is
     // delivered, or the physical button lands before the ack path completes,
-    // a normal cycle-start would clear gc_state.tool_change and resume the
+    // a normal cycle-start would clear gc_state.flags.tool_change and resume the
     // job without probing.
     if (hal.control.interrupt_callback == control_interrupt_handler) {
         if (hal.stream.read != mux_read && mux_rt_handler) {
@@ -1754,7 +1754,7 @@ static void himill_probe_protection_poll (sys_state_t state)
         d1s_probe_protect_armed = false;
 
     if(sys.probing_state != Probing_Off ||
-        gc_state.tool_change || !(state & (STATE_CYCLE|STATE_JOG))
+        gc_state.flags.tool_change || !(state & (STATE_CYCLE|STATE_JOG))
 #if FS_ENABLE & FS_SDCARD
         || himill_sd_job_active()
 #endif
@@ -1895,7 +1895,7 @@ static void himill_poll_buttons (sys_state_t state)
     //   TOOL_CHANGE -> tap: cycle-start (ack M6; the only tap-to-go)
     //   IDLE        -> tap: cycle-start (start queued motion; no-op if none)
     //   HOLD        -> hold D1S_BUTTON_HOLD_RESUME_MS: cycle-start (resume/start),
-    //                  covering feed-hold, M0/M1 and the pause-on-SD M1 gate.
+    //                  covering feed-hold, M0/M1 and the pause-on-SD M0 gate.
     //                  Tap ignored.
     //   ALARM/DOOR/SLEEP/HOMING -> inert.
     // Release-gate: only a press that BEGAN in HOLD arms the 3s resume, so the
@@ -2063,10 +2063,10 @@ static void himill_report_handlers_init (void)
 static bool himill_sd_job_active (void)
 {
     // stream_is_file() only means file input is the current stream.
-    // gc_state.file_stream stays true until the SD stream job is ended,
+    // gc_state.flags.file_stream stays true until the SD stream job is ended,
     // covering cycle-start waits, read-ahead/EOF gaps, buffered motion, and
     // spindle delays that can otherwise look idle to state_get().
-    return stream_is_file() || gc_state.file_stream;
+    return stream_is_file() || gc_state.flags.file_stream;
 }
 
 static bool himill_sd_reclaim_from_esp3d (void)
@@ -3027,9 +3027,9 @@ static status_code_t himill_user_command (char *line)
     return on_user_command ? on_user_command(line) : Status_Unhandled;
 }
 
-// Pause-on-SD-file-run: when an SD-card stream starts, drop in an M1
-// (optional stop) so the operator must explicitly issue cycle-start to
-// begin motion. Mirrors the grblHAL/Templates/my_plugin/Pause_on_SD_file_run
+// Pause-on-SD-file-run: when an SD-card stream starts, drop in an M0
+// (M1 only stops when optional stop is enabled) so the operator must
+// explicitly issue cycle-start to begin motion. Mirrors the grblHAL/Templates/my_plugin/Pause_on_SD_file_run
 // behaviour. Inlined here to keep board scaffolding self-contained.
 //
 // grblHAL's stream refactor made on_stream_changed void(void); file input is
@@ -3049,8 +3049,8 @@ static void himill_stream_changed (void)
     is_file = stream_is_file();
 
     if (is_file && !was_file) {
-        char m1[3] = "M1";
-        gc_execute_block(m1);
+        char m0[3] = "M0";
+        gc_execute_block(m0);
     }
 
     was_file = is_file;

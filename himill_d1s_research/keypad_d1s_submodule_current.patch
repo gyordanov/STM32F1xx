@@ -1,5 +1,5 @@
 diff --git a/macros.c b/macros.c
-index 04ba0ff..c8b23af 100644
+index 77f1221..ee48eb7 100644
 --- a/macros.c
 +++ b/macros.c
 @@ -256,7 +256,9 @@ static status_code_t trap_status_messages (status_code_t status_code)
@@ -29,7 +29,7 @@ index 04ba0ff..c8b23af 100644
  
  // Write settings to non volatile storage (NVS).
  static void macro_settings_save (void)
-@@ -721,8 +725,13 @@ FLASHMEM void macros_init (void)
+@@ -778,8 +782,13 @@ FLASHMEM void macros_init (void)
          .n_groups = sizeof(macro_groups) / sizeof(setting_group_detail_t),
          .settings = macro_settings,
          .n_settings = sizeof(macro_settings) / sizeof(setting_detail_t),

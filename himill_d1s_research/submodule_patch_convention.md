@@ -78,3 +78,17 @@ Then make sure the parent commit tracks:
   `sdcard_no_*`, ...) were cut against the pre-2026-10 pins and are not
   maintained; the `*_d1s_submodule_current.patch` files are authoritative.
 - Local build machine may keep submodule worktrees already patched/committed; parent release must not depend on those private commits.
+
+## v0.17 base intent (grblHAL upstream 2026-12)
+
+- Parent gitlinks = `origin/master` of grblHAL/STM32F1xx 81e33a8 as merged on
+  branch `upstream-2026-12`:
+  - `grbl` 0d15751 (build 20261212), `keypad` 9d20a28, `sdcard` 5f26932
+  - `odometer` f8128fe, `plugins` 5150d78, `spindle` + `Src/spindle` 0b6b8de
+    (new upstream gitlinks, not used by the D1S env), `eeprom` 0c278db,
+    `motors` 9229617, `trinamic` 9b30417 (no D1S patches)
+- Cumulative patches re-cut against those pins. Core moved
+  `gc_state.tool_change/file_run/file_stream` to `gc_state.flags.*`; the
+  board file follows.
+- Pause-on-SD injects `M0`, not `M1`: upstream M1 now only stops when optional
+  stop is enabled.

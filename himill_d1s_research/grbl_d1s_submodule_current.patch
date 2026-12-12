@@ -61,10 +61,10 @@ index 15d0227..555df6d 100644
  
  static alarm_details_t details = {
 diff --git a/errors.c b/errors.c
-index 909f7ca..1c95cd5 100644
+index 02853be..f637b48 100644
 --- a/errors.c
 +++ b/errors.c
-@@ -26,94 +26,100 @@
+@@ -26,96 +26,102 @@
  #include "grbl.h"
  #include "core_handlers.h"
  
@@ -117,7 +117,7 @@ index 909f7ca..1c95cd5 100644
 -    { Status_GcodeValueOutOfRange, "Value out of range." },
 -    { Status_GcodeToolChangePending, "G-code command not allowed when tool change is pending." },
 -    { Status_GcodeSpindleNotRunning, "Spindle not running when motion commanded in CSS or spindle sync mode." },
--    { Status_GcodeIllegalPlane, "Plane must be ZX for threading." },
+-    { Status_GcodeIllegalPlane, "Plane must be ZX for threading and lathe cycles." },
 -    { Status_GcodeMaxFeedRateExceeded, "Max. feed rate exceeded." },
 -    { Status_GcodeRPMOutOfRange, "RPM out of range." },
 -    { Status_LimitsEngaged, "Only homing is allowed when a limit switch is engaged." },
@@ -172,7 +172,7 @@ index 909f7ca..1c95cd5 100644
 +    { Status_GcodeValueOutOfRange, STATUS_DESCRIPTION("Value out of range.") },
 +    { Status_GcodeToolChangePending, STATUS_DESCRIPTION("G-code command not allowed when tool change is pending.") },
 +    { Status_GcodeSpindleNotRunning, STATUS_DESCRIPTION("Spindle not running when motion commanded in CSS or spindle sync mode.") },
-+    { Status_GcodeIllegalPlane, STATUS_DESCRIPTION("Plane must be ZX for threading.") },
++    { Status_GcodeIllegalPlane, STATUS_DESCRIPTION("Plane must be ZX for threading and lathe cycles.") },
 +    { Status_GcodeMaxFeedRateExceeded, STATUS_DESCRIPTION("Max. feed rate exceeded.") },
 +    { Status_GcodeRPMOutOfRange, STATUS_DESCRIPTION("RPM out of range.") },
 +    { Status_LimitsEngaged, STATUS_DESCRIPTION("Only homing is allowed when a limit switch is engaged.") },
@@ -216,11 +216,11 @@ index 909f7ca..1c95cd5 100644
 +    { Status_NotAllowedCriticalEvent, STATUS_DESCRIPTION("Not allowed while critical event is active.") },
  #if NGC_EXPRESSIONS_ENABLE
 -    { Status_FlowControlNotExecutingMacro, "Flow statement only allowed in filesystem macro." },
--    { Status_FlowControlSyntaxError, "Unknown flow statement." },
+-    { Status_FlowControlSyntaxError, "Unknown or invalid flow statement." },
 -    { Status_FlowControlStackOverflow, "Stack overflow while executing flow statement." },
 -    { Status_FlowControlOutOfMemory, "Out of memory while executing flow statement." },
 +    { Status_FlowControlNotExecutingMacro, STATUS_DESCRIPTION("Flow statement only allowed in filesystem macro.") },
-+    { Status_FlowControlSyntaxError, STATUS_DESCRIPTION("Unknown flow statement.") },
++    { Status_FlowControlSyntaxError, STATUS_DESCRIPTION("Unknown or invalid flow statement.") },
 +    { Status_FlowControlStackOverflow, STATUS_DESCRIPTION("Stack overflow while executing flow statement.") },
 +    { Status_FlowControlOutOfMemory, STATUS_DESCRIPTION("Out of memory while executing flow statement.") },
  #endif
@@ -237,18 +237,21 @@ index 909f7ca..1c95cd5 100644
  #if CUTTER_COMP_ENABLE
 -    { Status_GcodeCutterCompActive, "Cutter compensation is already active." },
 -    { Status_CutterCompConflict, "Command not allowed while cutter compensation is active." },
--    { Status_CutterCompInvalid, "Cutter compensation is not valid for current move." }
+-    { Status_CutterCompInvalid, "Cutter compensation is not valid for current move." },
 +    { Status_GcodeCutterCompActive, STATUS_DESCRIPTION("Cutter compensation is already active.") },
 +    { Status_CutterCompConflict, STATUS_DESCRIPTION("Command not allowed while cutter compensation is active.") },
-+    { Status_CutterCompInvalid, STATUS_DESCRIPTION("Cutter compensation is not valid for current move.") }
++    { Status_CutterCompInvalid, STATUS_DESCRIPTION("Cutter compensation is not valid for current move.") },
  #endif
+-    { Status_GCodeBadComment, "Bad comment." },
++    { Status_GCodeBadComment, STATUS_DESCRIPTION("Bad comment.") },
  };
  
+ static error_details_t details = {
 diff --git a/gcode.c b/gcode.c
-index a1b12f0..49a2f36 100644
+index 7c3b8d0..9a63803 100644
 --- a/gcode.c
 +++ b/gcode.c
-@@ -293,6 +293,102 @@ inline static float gc_get_block_offset (parser_block_t *gc_block, uint_fast8_t
+@@ -295,6 +295,102 @@ inline static float gc_get_block_offset (parser_block_t *gc_block, uint_fast8_t
      return gc_block->modal.g5x_offset.data.coord.values[idx] + gc_state.g92_offset.coord.values[idx] + gc_state.modal.tool_length_offset[idx];
  }
  
@@ -351,7 +354,7 @@ index a1b12f0..49a2f36 100644
  FLASHMEM void gc_set_tool_offset (tool_offset_mode_t mode, uint_fast8_t idx, int32_t offset)
  {
      bool tlo_changed = false;
-@@ -1244,16 +1340,6 @@ status_code_t gc_execute_block (char *block)
+@@ -1315,15 +1411,6 @@ status_code_t gc_execute_block (char *block)
  
  #endif // NGC_EXPRESSIONS_ENABLE
  
@@ -364,11 +367,10 @@ index a1b12f0..49a2f36 100644
 -    };
 -
 -#endif
--
-     char *message = NULL;
      status_code_t status = Status_OK;
      struct {
-@@ -3095,18 +3181,46 @@ status_code_t gc_execute_block (char *block)
+         float f;
+@@ -3166,18 +3253,46 @@ status_code_t gc_execute_block (char *block)
    #endif
  #endif
                      // Pre-calculate the coordinate data changes.
@@ -427,7 +429,7 @@ index a1b12f0..49a2f36 100644
                      break;
  #ifdef __GNUC__
  #pragma GCC diagnostic pop
-@@ -3183,16 +3297,46 @@ status_code_t gc_execute_block (char *block)
+@@ -3255,16 +3370,46 @@ status_code_t gc_execute_block (char *block)
              if (!axis_words.mask)
                  RETURN(Status_GcodeNoAxisWords); // [No axis words]
  
@@ -484,14 +486,20 @@ index a1b12f0..49a2f36 100644
              break;
              
  #if ENABLE_ACCELERATION_PROFILES
-@@ -3216,65 +3360,64 @@ status_code_t gc_execute_block (char *block)
+@@ -3288,73 +3433,64 @@ status_code_t gc_execute_block (char *block)
              if((axis_words.mask || gc_block.modal.motion == MotionMode_CwArc || gc_block.modal.motion == MotionMode_CcwArc) && axis_command != AxisCommand_ToolLengthOffset) { // TLO block any axis command.
  
  #ifdef ROTATION_ENABLE
 -                axes_signals_t r_axes = {0}, r_around;
 -                uint_fast8_t idx_0 = 0, idx_1 = 0;
 -
--                if(!(gc_parser_flags.jog_motion || gc_block.non_modal_command == NonModal_AbsoluteOverride) && (r_axes.mask = (gc_block.modal.g5x_offset.data.rotation == 0.0f ? 0 : (axis_words.mask & (r_around.mask = rotate_axes[gc_block.modal.plane_select].mask))))) {
+-                if(!(gc_parser_flags.jog_motion || gc_block.non_modal_command == NonModal_AbsoluteOverride) &&
+-                      (r_axes.mask = (gc_block.modal.g5x_offset.data.rotation == 0.0f
+-                        ? 0
+-                        : (axis_words.mask & (r_around.mask = rotate_axes[gc_block.modal.plane_select].mask))))) {
+-
+-                    if(gc_block.modal.distance_incremental)
+-                        axis_words.mask |= (r_axes.mask = r_around.mask);
 -
 -                    if(r_axes.mask != r_around.mask) {
 -                        point_3d_t pos;
@@ -511,8 +519,10 @@ index a1b12f0..49a2f36 100644
 +                if(gc_xy_rotation_active(&gc_block.modal.g5x_offset.data) &&
 +                    gc_block.non_modal_command != NonModal_AbsoluteOverride) {
  
--                    gc_block.values.xyz[plane.axis_0] += gc_block.modal.g5x_offset.data.coord.values[plane.axis_0];
--                    gc_block.values.xyz[plane.axis_1] += gc_block.modal.g5x_offset.data.coord.values[plane.axis_1];
+-                    if(!gc_block.modal.distance_incremental) {
+-                        gc_block.values.xyz[plane.axis_0] += gc_block.modal.g5x_offset.data.coord.values[plane.axis_0];
+-                        gc_block.values.xyz[plane.axis_1] += gc_block.modal.g5x_offset.data.coord.values[plane.axis_1];
+-                    }
 +                    coord_data_t target;
  
 -                    rotate((coord_data_t *)gc_block.values.xyz, plane, gc_block.modal.g5x_offset.data.rotation);
@@ -595,7 +605,7 @@ index a1b12f0..49a2f36 100644
              }
  
              // Check remaining non-modal commands for errors.
-@@ -3345,6 +3488,30 @@ status_code_t gc_execute_block (char *block)
+@@ -3425,6 +3561,30 @@ status_code_t gc_execute_block (char *block)
  
          gc_parser_flags.motion_mode_changed = gc_block.modal.motion != gc_state.modal.motion;
  
@@ -626,7 +636,7 @@ index a1b12f0..49a2f36 100644
          if (gc_block.modal.motion == MotionMode_Seek) {
              // [G0 Errors]: Axis letter not configured or without real value (done.)
              // Axis words are optional. If missing, set axis command flag to ignore execution.
-@@ -4513,30 +4680,7 @@ status_code_t gc_execute_block (char *block)
+@@ -4627,30 +4787,7 @@ status_code_t gc_execute_block (char *block)
                  // Update system coordinate system if currently active.
                  if(gc_state.modal.g5x_offset.id == coord_system.id) {
  
@@ -658,10 +668,10 @@ index a1b12f0..49a2f36 100644
                  }
              }
 diff --git a/gcode.h b/gcode.h
-index 5cb6053..18ac54c 100644
+index 6449702..a11db55 100644
 --- a/gcode.h
 +++ b/gcode.h
-@@ -859,6 +859,9 @@ float *gc_get_scaling (void);
+@@ -862,6 +862,9 @@ float *gc_get_scaling (void);
  // Get current axis offset.
  float gc_get_offset (uint_fast8_t idx, bool real_time);
  
@@ -672,10 +682,10 @@ index 5cb6053..18ac54c 100644
  
  char *gc_coord_system_to_str (coord_system_id_t id);
 diff --git a/ioports.c b/ioports.c
-index c2de5eb..1fef237 100644
+index 0a7c61a..806fabe 100644
 --- a/ioports.c
 +++ b/ioports.c
-@@ -1449,12 +1449,14 @@ PROGMEM static const setting_detail_t ioport_settings[] = {
+@@ -1457,12 +1457,14 @@ PROGMEM static const setting_detail_t ioport_settings[] = {
  //    { Settings_IoPort_OD_Enable, Group_AuxPorts, "I/O Port outputs as open drain", NULL, Format_Bitfield, digital.out.port_names, NULL, NULL, Setting_NonCoreFn, aux_set_value, aux_get_value, is_setting_available }
  };
  
@@ -690,7 +700,7 @@ index c2de5eb..1fef237 100644
  
  FLASHMEM static bool config_probe_pins (pin_function_t function, gpio_in_config_t *config)
  {
-@@ -1644,8 +1646,13 @@ FLASHMEM void ioports_add_settings (driver_settings_load_ptr settings_loaded, se
+@@ -1652,8 +1654,13 @@ FLASHMEM void ioports_add_settings (driver_settings_load_ptr settings_loaded, se
          .n_groups = sizeof(ioport_groups) / sizeof(setting_group_detail_t),
          .settings = ioport_settings,
          .n_settings = sizeof(ioport_settings) / sizeof(setting_detail_t),
@@ -705,7 +715,7 @@ index c2de5eb..1fef237 100644
      };
  
 diff --git a/modbus_rtu.c b/modbus_rtu.c
-index 0bc779b..d8534dc 100644
+index ecffaf8..8767f60 100644
 --- a/modbus_rtu.c
 +++ b/modbus_rtu.c
 @@ -30,6 +30,7 @@
@@ -716,7 +726,7 @@ index 0bc779b..d8534dc 100644
  #include "state_machine.h"
  #include "modbus.h"
  
-@@ -539,8 +540,18 @@ FLASHMEM static status_code_t report_stats (sys_state_t state, char *args)
+@@ -566,8 +567,18 @@ FLASHMEM static status_code_t report_stats (sys_state_t state, char *args)
      if(stats.no_rx)
          report_message(stats.rx_count ? "Unstable connection to modbus device?" : "No connection to modbus device?", Message_Warning);
  
@@ -738,10 +748,10 @@ index 0bc779b..d8534dc 100644
  
      if(args && (*args == 'r' || *args == 'R'))
 diff --git a/ngc_params.c b/ngc_params.c
-index e4d74b7..79fefde 100644
+index c883e13..32f1bd3 100644
 --- a/ngc_params.c
 +++ b/ngc_params.c
-@@ -1197,6 +1197,7 @@ FLASHMEM static status_code_t macro_get_tool_offset (parameter_words_t args)
+@@ -1293,6 +1293,7 @@ FLASHMEM static status_code_t macro_get_tool_offset (parameter_words_t args)
      return status;
  }
  
@@ -749,8 +759,8 @@ index e4d74b7..79fefde 100644
  static void modbus_response_handler (modbus_response_t *response)
  {
      ngc_named_param_set("_value", (float)(response->exception ? response->exception : response->values[0]));
-@@ -1208,7 +1209,9 @@ static void modbus_response_handler (modbus_response_t *response)
-             ngc_named_param_set("_value2", (float)(response->exception ? response->exception : response->values[2]));
+@@ -1304,7 +1305,9 @@ static void modbus_response_handler (modbus_response_t *response)
+             ngc_named_param_set("_value3", (float)(response->exception ? response->exception : response->values[2]));
      }
  }
 +#endif
@@ -759,7 +769,7 @@ index e4d74b7..79fefde 100644
  FLASHMEM static status_code_t macro_modbus_msg (parameter_words_t args)
  {
      float tmpvar;
-@@ -1264,6 +1267,7 @@ FLASHMEM static status_code_t macro_modbus_msg (parameter_words_t args)
+@@ -1359,6 +1362,7 @@ FLASHMEM static status_code_t macro_modbus_msg (parameter_words_t args)
  
      return status;
  }
@@ -767,7 +777,7 @@ index e4d74b7..79fefde 100644
  
  FLASHMEM static status_code_t onMacroExecute (macro_id_t macro_id, line_number_t line_number, parameter_words_t args, uint32_t repeats)
  {
-@@ -1299,7 +1303,11 @@ FLASHMEM static status_code_t onMacroExecute (macro_id_t macro_id, line_number_t
+@@ -1394,7 +1398,11 @@ FLASHMEM static status_code_t onMacroExecute (macro_id_t macro_id, line_number_t
              break;
  
          case G65Macro_ModbusMessage:
@@ -780,7 +790,7 @@ index e4d74b7..79fefde 100644
      }
  
 diff --git a/protocol.c b/protocol.c
-index 8146b6f..a61364d 100644
+index 87a6c29..534ca25 100644
 --- a/protocol.c
 +++ b/protocol.c
 @@ -39,6 +39,10 @@
@@ -794,7 +804,7 @@ index 8146b6f..a61364d 100644
  // Define line flags. Includes comment type tracking and line overflow detection.
  typedef union {
      uint8_t value;
-@@ -61,6 +65,48 @@ static struct line {
+@@ -62,6 +66,48 @@ static struct line {
  } line;
  static char xcommand[LINE_BUFFER_SIZE];
  
@@ -843,7 +853,7 @@ index 8146b6f..a61364d 100644
  static void protocol_exec_rt_suspend (sys_state_t state);
  
  // add gcode to execute not originating from normal input stream
-@@ -212,6 +258,10 @@ bool protocol_main_loop (void)
+@@ -211,6 +257,10 @@ bool protocol_main_loop (void)
          // initial filtering by removing leading spaces and control characters.
          while((c = hal.stream.read()) != SERIAL_NO_DATA) {
  
@@ -854,10 +864,10 @@ index 8146b6f..a61364d 100644
              if(c == ASCII_CAN) {
  
                  clear_line(&line);
-@@ -269,8 +319,10 @@ bool protocol_main_loop (void)
-                 else { // Parse and execute g-code block.
- 
+@@ -267,8 +317,10 @@ bool protocol_main_loop (void)
  #endif
+                 // Parse and execute g-code block.
+                 {
 -                    if((gc_state.last_error = gc_execute_block(line.data)) != Status_OK)
 +                    if((gc_state.last_error = gc_execute_block(line.data)) != Status_OK) {
 +                        d1s_gcdbg_report(gc_state.last_error, line.data);
@@ -866,12 +876,12 @@ index 8146b6f..a61364d 100644
                  }
  
                  // Add a short delay for each block processed in Check Mode to
-@@ -410,7 +462,11 @@ bool protocol_execute_realtime (void)
+@@ -409,7 +461,11 @@ bool protocol_execute_realtime (void)
              protocol_exec_rt_suspend(state);
  
  #if NVSDATA_BUFFER_ENABLE
--        if((state == STATE_IDLE || (state & (STATE_ALARM|STATE_ESTOP))) && settings_dirty.is_dirty && !gc_state.file_run)
-+        if((state == STATE_IDLE || (state & (STATE_ALARM|STATE_ESTOP))) && settings_dirty.is_dirty && !gc_state.file_run
+-        if((state == STATE_IDLE || (state & (STATE_ALARM|STATE_ESTOP))) && settings_dirty.is_dirty && !gc_state.flags.file_run)
++        if((state == STATE_IDLE || (state & (STATE_ALARM|STATE_ESTOP))) && settings_dirty.is_dirty && !gc_state.flags.file_run
 +#if NVS_SYNC_IDLE_DELAY_MS
 +            && nvs_sync_delay_elapsed()
 +#endif
@@ -879,7 +889,7 @@ index 8146b6f..a61364d 100644
              nvs_buffer_sync_physical();
  #endif
      }
-@@ -424,6 +480,10 @@ FLASHMEM static void protocol_poll_cmd (void)
+@@ -423,6 +479,10 @@ FLASHMEM static void protocol_poll_cmd (void)
  
      if((c = hal.stream.read()) != SERIAL_NO_DATA) {
  
@@ -891,7 +901,7 @@ index 8146b6f..a61364d 100644
              line.data[line.pos] = '\0';
              gc_state.last_error = *line.data == '\0' ? Status_OK : (*line.data == '$' ? system_execute_line(line.data, hal.stream.write) : Status_SystemGClock);
 diff --git a/report.c b/report.c
-index 0e736fc..f60bfce 100644
+index ca9da30..32dbb07 100644
 --- a/report.c
 +++ b/report.c
 @@ -309,7 +309,11 @@ FLASHMEM static void report_init_message (stream_write_ptr write)
@@ -906,7 +916,7 @@ index 0e736fc..f60bfce 100644
  #else
      write(ASCII_EOL "Grbl " GRBL_VERSION " ['$' for help]" ASCII_EOL);
  #endif
-@@ -1137,7 +1141,7 @@ FLASHMEM void report_build_info (char *line, bool extended)
+@@ -1139,7 +1143,7 @@ FLASHMEM void report_build_info (char *line, bool extended)
          }
  
          if(hal.get_free_mem) {
@@ -915,7 +925,7 @@ index 0e736fc..f60bfce 100644
              hal.stream.write(uitoa(hal.get_free_mem() / 1024));
              hal.stream.write("K]" ASCII_EOL);
          }
-@@ -1329,8 +1333,8 @@ void report_realtime_status (stream_write_ptr stream_write, status_report_tracki
+@@ -1330,8 +1334,8 @@ void report_realtime_status (stream_write_ptr stream_write, status_report_tracki
          // Apply work coordinate offsets and tool length offset to current position.
          for(idx = 0; idx < system_n_axis(); idx++) {
              wco[idx] = gc_get_offset(idx, true);
@@ -926,10 +936,10 @@ index 0e736fc..f60bfce 100644
  
      // Report position
 diff --git a/settings.c b/settings.c
-index b2c0de1..3b3f0fe 100644
+index 45fe6a4..2f17e85 100644
 --- a/settings.c
 +++ b/settings.c
-@@ -1309,6 +1309,17 @@ static status_code_t set_force_initialization_alarm (setting_id_t id, uint_fast1
+@@ -1305,6 +1305,17 @@ static status_code_t set_force_initialization_alarm (setting_id_t id, uint_fast1
      return Status_OK;
  }
  
@@ -947,7 +957,7 @@ index b2c0de1..3b3f0fe 100644
  static status_code_t set_probe_flags (setting_id_t id, uint_fast16_t int_value)
  {
      settings.probe.allow_feed_override = bit_istrue(int_value, bit(0));
-@@ -1316,7 +1327,7 @@ static status_code_t set_probe_flags (setting_id_t id, uint_fast16_t int_value)
+@@ -1312,7 +1323,7 @@ static status_code_t set_probe_flags (setting_id_t id, uint_fast16_t int_value)
  //    settings.probe.? = bit_istrue(int_value, bit(2));
      settings.probe.toolsetter_auto_select = bit_istrue(int_value, bit(3)) && hal.driver_cap.toolsetter && hal.probe.select;
      settings.probe.probe2_auto_select = bit_istrue(int_value, bit(4)) && hal.driver_cap.probe2 && hal.probe.select;
@@ -956,7 +966,7 @@ index b2c0de1..3b3f0fe 100644
  
      hal.probe.configure(false, false);
  
-@@ -2533,6 +2544,7 @@ PROGMEM static const setting_detail_t setting_detail[] = {
+@@ -2548,6 +2559,7 @@ PROGMEM static const setting_detail_t setting_detail[] = {
       { Settings_MPG_BaudRate, Group_MPG, "MPG baud rate", NULL, Format_RadioButtons, "38400,115200,230400,460800,576000,921600", NULL, NULL, Setting_NonCoreFn, mpg_set_baud, get_int, is_setting_available },
  };
  
@@ -964,7 +974,7 @@ index b2c0de1..3b3f0fe 100644
  PROGMEM static const setting_descr_t setting_descr[] = {
      { Setting_PulseMicroseconds, "Step pulse length in microseconds.\\n"
                                   "Minimum depends on the processor and is typically in the range of 1 - 2.5.\\n\\n"
-@@ -2754,6 +2766,7 @@ PROGMEM static const setting_descr_t setting_descr[] = {
+@@ -2765,6 +2777,7 @@ PROGMEM static const setting_descr_t setting_descr[] = {
      { Setting_MotorFaultsInvert, "Invert motor fault inputs" }
  */
  };
@@ -972,7 +982,7 @@ index b2c0de1..3b3f0fe 100644
  
  static setting_details_t global_settings = {
      .is_core = true,
-@@ -2761,8 +2774,13 @@ static setting_details_t global_settings = {
+@@ -2772,8 +2785,13 @@ static setting_details_t global_settings = {
      .n_groups = sizeof(setting_group_detail) / sizeof(setting_group_detail_t),
      .settings = setting_detail,
      .n_settings = sizeof(setting_detail) / sizeof(setting_detail_t),
@@ -986,7 +996,7 @@ index b2c0de1..3b3f0fe 100644
      .save = _settings_write_global
  };
  
-@@ -2863,6 +2881,31 @@ FLASHMEM bool settings_read_startup_line (uint8_t idx, char *line)
+@@ -2887,6 +2905,31 @@ FLASHMEM bool settings_read_startup_line (uint8_t idx, char *line)
  }
  
  // Write selected coordinate data to persistent storage.
@@ -1018,7 +1028,7 @@ index b2c0de1..3b3f0fe 100644
  FLASHMEM void settings_write_coord_data (coord_system_id_t id, coord_system_data_t *data)
  {
      assert(id <= N_CoordinateSystems);
-@@ -2871,6 +2914,10 @@ FLASHMEM void settings_write_coord_data (coord_system_id_t id, coord_system_data
+@@ -2895,6 +2938,10 @@ FLASHMEM void settings_write_coord_data (coord_system_id_t id, coord_system_data
      protocol_buffer_synchronize();
  #endif
  
@@ -1029,7 +1039,7 @@ index b2c0de1..3b3f0fe 100644
      if(grbl.on_wco_saved)
          grbl.on_wco_saved(id, data);
  
-@@ -2890,6 +2937,10 @@ FLASHMEM bool settings_read_coord_data (coord_system_id_t id, coord_system_data_
+@@ -2914,6 +2961,10 @@ FLASHMEM bool settings_read_coord_data (coord_system_id_t id, coord_system_data_
          return false;
      }
  
@@ -1040,7 +1050,7 @@ index b2c0de1..3b3f0fe 100644
      return true;
  }
  
-@@ -3839,14 +3890,10 @@ FLASHMEM void settings_init (void)
+@@ -3891,14 +3942,10 @@ FLASHMEM void settings_init (void)
  #endif
  
      mask = 0b00011 | (hal.probe.select ? ((hal.driver_cap.toolsetter << 3) | (hal.driver_cap.probe2 << 4)) : 0);
@@ -1060,7 +1070,7 @@ index b2c0de1..3b3f0fe 100644
  
      if(!settings.flags.settings_downgrade && settings.version.build != (GRBL_BUILD - 20000000UL)) {
 diff --git a/strutils.c b/strutils.c
-index 8d555b7..fdb62a2 100644
+index 202b765..6b8f02a 100644
 --- a/strutils.c
 +++ b/strutils.c
 @@ -308,12 +308,47 @@ FLASHMEM bool strtotime (char *s, struct tm *time)
@@ -1151,7 +1161,7 @@ index 8d555b7..fdb62a2 100644
  
  FLASHMEM char *btoa (uint64_t bytes)
 diff --git a/system.c b/system.c
-index 71324a3..0336c32 100644
+index 030a704..8a7822f 100644
 --- a/system.c
 +++ b/system.c
 @@ -35,6 +35,28 @@
@@ -1191,15 +1201,15 @@ index 71324a3..0336c32 100644
              if(state_get() != STATE_ESTOP)
                  mc_reset();
          } else {
- #ifndef NO_SAFETY_DOOR_SUPPORT
-             if(signals.safety_door_ajar && hal.signals_cap.safety_door_ajar && !gc_state.tool_change) {
+ 
+             if(signals.safety_door_ajar && hal.signals_cap.safety_door_ajar && !gc_state.flags.tool_change) {
 +                D1S_CTRLDBG_NOTE(D1S_DBG_ACT_DOOR, signals);
                  sys.flags.is_parking = false;
                  if(settings.safety_door.flags.ignore_when_idle) {
                      // Only stop the spindle (laser off) when idle or jogging,
 @@ -129,6 +153,7 @@ ISR_CODE void ISR_FUNC(control_interrupt_handler)(control_signals_t signals)
              }
- #endif
+ 
              if(signals.probe_overtravel || signals.tls_overtravel) {
 +                D1S_CTRLDBG_NOTE(D1S_DBG_ACT_PROBE_OVERTRAVEL, signals);
                  event_signals.probe_overtravel = On;
@@ -1234,7 +1244,7 @@ index 71324a3..0336c32 100644
  
              if(signals.block_delete)
                  sys.flags.block_delete_enabled = !signals.deasserted;
-@@ -966,29 +996,37 @@ FLASHMEM const char *help_reboot (const char *cmd)
+@@ -961,27 +991,35 @@ FLASHMEM const char *help_reboot (const char *cmd)
  
  /*! \brief Command dispatch table
   */
@@ -1249,54 +1259,52 @@ index 71324a3..0336c32 100644
  PROGMEM static const sys_command_t sys_commands[] = {
 -    { "G", output_parser_state, { .noargs = On, .allow_blocking = On, .allow_redirect = On }, { .str = "output parser state" } },
 -    { "J", jog, {}, { .str = "$J=<gcode> - jog machine" } },
--    { "#", output_ngc_parameters, { .allow_blocking = On, .allow_redirect = On }, {
+-    { "#", output_ngc_parameters, { .noargs = On, .allow_blocking = On, .allow_redirect = On }, {
 -        .str = "output offsets, tool table, probing and home position"
 +    { "G", output_parser_state, { .noargs = On, .allow_blocking = On, .allow_redirect = On }, COMMAND_HELP_STR("output parser state") },
 +    { "J", jog, {}, COMMAND_HELP_STR("$J=<gcode> - jog machine") },
-+    { "#", output_ngc_parameters, { .allow_blocking = On, .allow_redirect = On }, COMMAND_HELP_STR(
++    { "#", output_ngc_parameters, { .noargs = On, .allow_blocking = On, .allow_redirect = On }, COMMAND_HELP_STR(
 +        "output offsets, tool table, probing and home position"
- #if NGC_PARAMETERS_ENABLE
       ASCII_EOL "$#=<n> - output value for parameter <n>"
- #endif
 -    } },
--    { "$", output_settings, { .allow_blocking = On }, {
+-    { "$", output_settings, { .noargs = On, .allow_blocking = On }, {
 -        .str = "$<n> - output setting <n> value"
 +    ) },
-+    { "$", output_settings, { .allow_blocking = On }, COMMAND_HELP_STR(
++    { "$", output_settings, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR(
 +        "$<n> - output setting <n> value"
       ASCII_EOL "$<n>=<value> - assign <value> to settings <n>"
       ASCII_EOL "$$ - output all setting values"
       ASCII_EOL "$$=<n> - output setting details for setting <n>"
 -    } },
--    { "+", output_all_settings, { .allow_blocking = On }, { .str = "output all setting values" } },
--    { "SED", output_setting_description, { .allow_blocking = On }, { .str = "$SED=<n> - output settings description for setting <n>" } },
+-    { "+", output_all_settings, { .noargs = On,.allow_blocking = On }, { .str = "output all setting values" } },
+-    { "SED", output_setting_description, { .noargs = On, .allow_blocking = On }, { .str = "$SED=<n> - output settings description for setting <n>" } },
 -    { "B", toggle_block_delete, { .noargs = On, .help_fn = On }, { .fn = help_switches } },
 -    { "S", toggle_single_block, { .noargs = On, .help_fn = On }, { .fn = help_switches } },
 -    { "O", toggle_optional_stop, { .noargs = On, .help_fn = On }, { .fn = help_switches } },
 -    { "C", check_mode, { .noargs = On }, { .str = "enable check mode, <Reset> to exit" } },
--    { "X", disable_lock, { .allow_redirect = On }, { .str = "unlock machine" } },
--    { "H", home, { .help_fn = On }, { .fn = help_homing } },
+-    { "X", disable_lock, { .noargs = On, .allow_redirect = On }, { .str = "unlock machine" } },
+-    { "H", home, { .noargs = On, .help_fn = On }, { .fn = help_homing } },
 +    ) },
-+    { "+", output_all_settings, { .allow_blocking = On }, COMMAND_HELP_STR("output all setting values") },
-+    { "SED", output_setting_description, { .allow_blocking = On }, COMMAND_HELP_STR("$SED=<n> - output settings description for setting <n>") },
++    { "+", output_all_settings, { .noargs = On,.allow_blocking = On }, COMMAND_HELP_STR("output all setting values") },
++    { "SED", output_setting_description, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("$SED=<n> - output settings description for setting <n>") },
 +    { "B", toggle_block_delete, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_switches) },
 +    { "S", toggle_single_block, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_switches) },
 +    { "O", toggle_optional_stop, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_switches) },
 +    { "C", check_mode, { .noargs = On }, COMMAND_HELP_STR("enable check mode, <Reset> to exit") },
-+    { "X", disable_lock, { .allow_redirect = On }, COMMAND_HELP_STR("unlock machine") },
-+    { "H", home, { .help_fn = On }, COMMAND_HELP_FN(help_homing) },
-     { "HX", home_x },
-     { "HY", home_y },
-     { "HZ", home_z },
-@@ -1010,49 +1048,49 @@ PROGMEM static const sys_command_t sys_commands[] = {
++    { "X", disable_lock, { .noargs = On, .allow_redirect = On }, COMMAND_HELP_STR("unlock machine") },
++    { "H", home, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_homing) },
+     { "HX", home_x, { .noargs = On } },
+     { "HY", home_y, { .noargs = On } },
+     { "HZ", home_z, { .noargs = On } },
+@@ -1003,49 +1041,49 @@ PROGMEM static const sys_command_t sys_commands[] = {
  #ifdef W_AXIS
-     { "HW", home_w },
+     { "HW", home_w, { .noargs = On } },
  #endif
 -    { "HSS", report_current_home_signal_state, { .noargs = On, .allow_blocking = On }, { .str = "report homing switches status" } },
--    { "HELP", output_help, { .allow_blocking = On }, {
+-    { "HELP", output_help, { .noargs = On, .allow_blocking = On }, {
 -        .str = "$HELP - output help topics"
 +    { "HSS", report_current_home_signal_state, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("report homing switches status") },
-+    { "HELP", output_help, { .allow_blocking = On }, COMMAND_HELP_STR(
++    { "HELP", output_help, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR(
 +        "$HELP - output help topics"
       ASCII_EOL "$HELP <topic> - output help for <topic>"
 -    } },
@@ -1305,7 +1313,7 @@ index 71324a3..0336c32 100644
 -    { "SLP", enter_sleep, { .noargs = On }, { .str = "enter sleep mode" } },
 -    { "TLR", set_tool_reference, { .noargs = On }, { .str = "set tool offset reference" } },
 -    { "TPW", tool_probe_workpiece, { .noargs = On }, { .str = "probe tool plate" } },
--    { "I", build_info, { .allow_blocking = On }, {
+-    { "I", build_info, { .noargs = On, .allow_blocking = On }, {
 -        .str = "output system information"
 +    ) },
 +    { "SPINDLES", enumerate_spindles, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("enumerate spindles, human readable") },
@@ -1313,7 +1321,7 @@ index 71324a3..0336c32 100644
 +    { "SLP", enter_sleep, { .noargs = On }, COMMAND_HELP_STR("enter sleep mode") },
 +    { "TLR", set_tool_reference, { .noargs = On }, COMMAND_HELP_STR("set tool offset reference") },
 +    { "TPW", tool_probe_workpiece, { .noargs = On }, COMMAND_HELP_STR("probe tool plate") },
-+    { "I", build_info, { .allow_blocking = On }, COMMAND_HELP_STR(
++    { "I", build_info, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR(
 +        "output system information"
  #if !DISABLE_BUILD_INFO_WRITE_COMMAND
       ASCII_EOL "$I=<string> - set build info string"
@@ -1338,11 +1346,11 @@ index 71324a3..0336c32 100644
 -    { "PORTS", report_uart_ports, { .noargs = On, .allow_blocking = On }, { .str = "enumerate serial (UART) ports" } },
 -    { "LEV", report_last_signals_event, { .noargs = On, .allow_blocking = On }, { .str = "output last control signal events" } },
 -    { "LIM", report_current_limit_state, { .noargs = On, .allow_blocking = On }, { .str = "output current limit pins" } },
--    { "SD", report_spindle_data, { .help_fn = On }, { .fn = help_spindle } },
--    { "SR", spindle_reset_data, { .help_fn = On }, { .fn = help_spindle } },
+-    { "SD", report_spindle_data, { .noargs = On, .help_fn = On }, { .fn = help_spindle } },
+-    { "SR", spindle_reset_data, { .noargs = On, .help_fn = On }, { .fn = help_spindle } },
 -    { "SDS", report_stepper_status, { .noargs = On, .allow_blocking = On, .help_fn = On }, { .fn = help_steppers } },
 -    { "REBOOT", reboot_system, { .noargs = On, .allow_blocking = On, .help_fn = On }, { .fn = help_reboot } },
--    { "RTC", rtc_action, { .allow_blocking = On, .help_fn = On }, { .fn = help_rtc } },
+-    { "RTC", rtc_action, { .noargs = On, .allow_blocking = On, .help_fn = On }, { .fn = help_rtc } },
 -    { "DWNGRD", settings_downgrade, { .noargs = On, .allow_blocking = On }, { .str = "toggle setting flags for downgrade" } },
 +    ) },
 +    { "I+", output_all_build_info, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("output extended system information") },
@@ -1364,11 +1372,11 @@ index 71324a3..0336c32 100644
 +    { "PORTS", report_uart_ports, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("enumerate serial (UART) ports") },
 +    { "LEV", report_last_signals_event, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("output last control signal events") },
 +    { "LIM", report_current_limit_state, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("output current limit pins") },
-+    { "SD", report_spindle_data, { .help_fn = On }, COMMAND_HELP_FN(help_spindle) },
-+    { "SR", spindle_reset_data, { .help_fn = On }, COMMAND_HELP_FN(help_spindle) },
++    { "SD", report_spindle_data, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_spindle) },
++    { "SR", spindle_reset_data, { .noargs = On, .help_fn = On }, COMMAND_HELP_FN(help_spindle) },
 +    { "SDS", report_stepper_status, { .noargs = On, .allow_blocking = On, .help_fn = On }, COMMAND_HELP_FN(help_steppers) },
 +    { "REBOOT", reboot_system, { .noargs = On, .allow_blocking = On, .help_fn = On }, COMMAND_HELP_FN(help_reboot) },
-+    { "RTC", rtc_action, { .allow_blocking = On, .help_fn = On }, COMMAND_HELP_FN(help_rtc) },
++    { "RTC", rtc_action, { .noargs = On, .allow_blocking = On, .help_fn = On }, COMMAND_HELP_FN(help_rtc) },
 +    { "DWNGRD", settings_downgrade, { .noargs = On, .allow_blocking = On }, COMMAND_HELP_STR("toggle setting flags for downgrade") },
  #ifdef DEBUG
 -    { "Q", output_memmap, { .noargs = On }, { .str = "output NVS memory allocation" } },
@@ -1377,10 +1385,10 @@ index 71324a3..0336c32 100644
  };
  
 diff --git a/tool_change.c b/tool_change.c
-index 6dd9c89..c790b28 100644
+index f5ca18d..b372382 100644
 --- a/tool_change.c
 +++ b/tool_change.c
-@@ -156,6 +156,8 @@ FLASHMEM static bool restore (void)
+@@ -154,6 +154,8 @@ FLASHMEM static bool restore (void)
  
          if(!settings.flags.no_restore_position_after_M6) {
              previous.values[plane.axis_linear] += gc_get_offset(plane.axis_linear, false);
@@ -1390,10 +1398,10 @@ index 6dd9c89..c790b28 100644
          }
      }
 diff --git a/vfs.c b/vfs.c
-index b943576..882d76b 100644
+index b3602fc..7a20f97 100644
 --- a/vfs.c
 +++ b/vfs.c
-@@ -673,8 +673,6 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
+@@ -685,8 +685,6 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
          fsmounted.root = On;
      } else if((mount = (vfs_mount_t *)calloc(1, sizeof(vfs_mount_t)))) {
  
@@ -1402,7 +1410,7 @@ index b943576..882d76b 100644
          strcpy(mount->path, path);
          if(mount->path[strlen(path) - 1] != '/')
              strcat(mount->path, "/");
-@@ -683,6 +681,8 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
+@@ -695,6 +693,8 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
          mount->mode = mode;
          mount->next = NULL;
          mount->device = device;
@@ -1411,7 +1419,7 @@ index b943576..882d76b 100644
          if(hal.rtc.get_datetime && hal.rtc.get_datetime(&tm)) {
  #ifdef ESP_PLATFORM
              mount->st_mtim = mktime(&tm);
-@@ -690,6 +690,7 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
+@@ -702,6 +702,7 @@ FLASHMEM bool vfs_mount (const void *device, const char *path, const vfs_t *fs,
              mount->st_mtime = mktime(&tm);
  #endif
          }

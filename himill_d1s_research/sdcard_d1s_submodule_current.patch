@@ -1,8 +1,8 @@
 diff --git a/fs_fatfs.c b/fs_fatfs.c
-index a647d3e..25b6bea 100644
+index 582c134..7983509 100644
 --- a/fs_fatfs.c
 +++ b/fs_fatfs.c
-@@ -110,7 +110,8 @@ FLASHMEM static vfs_file_t *fs_open (const char *filename, const char *mode)
+@@ -122,7 +122,8 @@ FLASHMEM static vfs_file_t *fs_open (const char *filename, const char *mode)
              file = NULL;
          } else
              file->size = f_size((FIL *)&file->handle);
@@ -12,7 +12,7 @@ index a647d3e..25b6bea 100644
  
  #pragma GCC diagnostic pop
  
-@@ -314,6 +315,13 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
+@@ -326,6 +327,13 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
      }
  
      if(vfs_errno == 0) {
@@ -26,7 +26,7 @@ index a647d3e..25b6bea 100644
          struct tm tm  = {
              .tm_sec  = (f.ftime & 0x1f) << 1,
              .tm_min  = (f.ftime >> 5) & 0x3f,
-@@ -326,6 +334,7 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
+@@ -338,6 +346,7 @@ FLASHMEM static int fs_stat (const char *filename, vfs_stat_t *st)
          st->st_mtim = mktime(&tm);
  #else
          st->st_mtime = mktime(&tm);
@@ -35,7 +35,7 @@ index a647d3e..25b6bea 100644
      }
  
 diff --git a/fs_stream.c b/fs_stream.c
-index 46abfe7..0e36920 100644
+index a469f60..035c495 100644
 --- a/fs_stream.c
 +++ b/fs_stream.c
 @@ -21,6 +21,12 @@
@@ -589,10 +589,10 @@ index 46abfe7..0e36920 100644
 +        return retval;
 +#endif
 +
-     if(args) {
- 
-         vfs_stat_t st;
-@@ -727,6 +1028,12 @@ FLASHMEM static status_code_t cmd_cwd (sys_state_t state, char *args)
+     if(args)
+         retval = vfs_chdir(args) ? Status_FSDirNotFound : Status_OK;
+     else {
+@@ -720,6 +1021,12 @@ FLASHMEM static status_code_t cmd_cwd (sys_state_t state, char *args)
  FLASHMEM static status_code_t cmd_format (sys_state_t state, char *args)
  {
      status_code_t status = Status_InvalidStatement;
@@ -605,7 +605,7 @@ index 46abfe7..0e36920 100644
  
      vfs_drives_t *dh;
  
-@@ -753,6 +1060,12 @@ FLASHMEM static status_code_t cmd_format (sys_state_t state, char *args)
+@@ -746,6 +1053,12 @@ FLASHMEM static status_code_t cmd_format (sys_state_t state, char *args)
  FLASHMEM static status_code_t cmd_mount_info (sys_state_t state, char *args)
  {
      vfs_drives_t *dh;
@@ -618,7 +618,7 @@ index 46abfe7..0e36920 100644
  
      if((dh = vfs_drives_open())) {
          vfs_drive_t *drive;
-@@ -782,6 +1095,11 @@ FLASHMEM static status_code_t cmd_unlink (sys_state_t state, char *args)
+@@ -775,6 +1088,11 @@ FLASHMEM static status_code_t cmd_unlink (sys_state_t state, char *args)
  {
      status_code_t retval = Status_Unhandled;
  
@@ -630,7 +630,7 @@ index 46abfe7..0e36920 100644
      if(!fs.mounted)
          retval = Status_FsNotMounted;
      else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
-@@ -796,6 +1114,11 @@ FLASHMEM static status_code_t cmd_mkdir (sys_state_t state, char *args)
+@@ -789,6 +1107,11 @@ FLASHMEM static status_code_t cmd_mkdir (sys_state_t state, char *args)
  {
      status_code_t retval = Status_Unhandled;
  
@@ -642,7 +642,7 @@ index 46abfe7..0e36920 100644
      if(!fs.mounted)
          retval = Status_FsNotMounted;
      else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
-@@ -810,6 +1133,11 @@ FLASHMEM static status_code_t cmd_rmdir (sys_state_t state, char *args)
+@@ -803,6 +1126,11 @@ FLASHMEM static status_code_t cmd_rmdir (sys_state_t state, char *args)
  {
      status_code_t retval = Status_Unhandled;
  
@@ -654,7 +654,7 @@ index 46abfe7..0e36920 100644
      if(!fs.mounted)
          retval = Status_FsNotMounted;
      else if(!(state == STATE_IDLE || state == STATE_CHECK_MODE))
-@@ -827,7 +1155,8 @@ FLASHMEM static void onReset (void)
+@@ -820,7 +1148,8 @@ FLASHMEM static void onReset (void)
      if(stream_is_file() && active_stream.type != StreamType_Null) {
          if(file.line_number) {
              char buf[70];
@@ -664,7 +664,7 @@ index 46abfe7..0e36920 100644
              report_message(buf, Message_Plain);
          } else if(frewind)
              grbl.report.feedback_message(Message_None);
-@@ -881,7 +1210,13 @@ FLASHMEM static void onReportOptions (bool newopt)
+@@ -874,7 +1203,13 @@ FLASHMEM static void onReportOptions (bool newopt)
  
  FLASHMEM static void onFsUnmount (const char *path)
  {
@@ -677,9 +677,9 @@ index 46abfe7..0e36920 100644
 +    } else if(fs.mounted)
 +        fs.mounted--;
  
-     if(on_vfs_unmount)
-         on_vfs_unmount(path);
-@@ -891,7 +1226,12 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
+     if(file.handle && vfs_get_drive(path)->fs == file.handle->fs) {
+         stream_end_job(false);
+@@ -889,7 +1224,12 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
  {
      if(!mode.hidden) {
  
@@ -693,20 +693,20 @@ index 46abfe7..0e36920 100644
  
          if(driver_reset == NULL) {
  
-@@ -910,22 +1250,22 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
+@@ -908,22 +1248,22 @@ FLASHMEM static void onFsMount (const char *path, const vfs_t *vfs, vfs_st_mode_
  FLASHMEM void fs_stream_init (void)
  {
      PROGMEM static const sys_command_t sdcard_command_list[] = {
--        {"F", cmd_file_filtered, {}, {
+-        {"F", cmd_file_filtered, { .noargs = On }, {
 -            .str = "list files, filtered"
-+        {"F", cmd_file_filtered, {}, SDCARD_COMMAND_HELP(
++        {"F", cmd_file_filtered, { .noargs = On }, SDCARD_COMMAND_HELP(
 +            "list files, filtered"
           ASCII_EOL "$F=<filename> - run file"
 -        } },
--        {"F+", cmd_file_all, {}, { .str = "$F+ - list all files" } },
+-        {"F+", cmd_file_all, { .noargs = On }, { .str = "$F+ - list all files" } },
 -        {"FR", cmd_rewind, { .noargs = On }, { .str = "enable rewind mode for next file to run" } },
 +        ) },
-+        {"F+", cmd_file_all, {}, SDCARD_COMMAND_HELP("$F+ - list all files") },
++        {"F+", cmd_file_all, { .noargs = On }, SDCARD_COMMAND_HELP("$F+ - list all files") },
 +        {"FR", cmd_rewind, { .noargs = On }, SDCARD_COMMAND_HELP("enable rewind mode for next file to run") },
      #if (FF_FS_READONLY == 0 && FF_FS_MINIMIZE == 0) || (FS_ENABLE & FS_LFS)
 -        {"FD", cmd_unlink, {}, { .str = "$FD=<filename> - delete file" } },
@@ -729,7 +729,7 @@ index 46abfe7..0e36920 100644
      };
  
      static sys_commands_t sdcard_commands = {
-@@ -934,12 +1274,12 @@ FLASHMEM void fs_stream_init (void)
+@@ -932,12 +1272,12 @@ FLASHMEM void fs_stream_init (void)
      };
  
      PROGMEM static const status_detail_t status_detail[] = {
@@ -749,7 +749,7 @@ index 46abfe7..0e36920 100644
  
      static error_details_t error_details = {
 diff --git a/macros.c b/macros.c
-index 4de0373..0f96394 100644
+index bd1945a..608bc83 100644
 --- a/macros.c
 +++ b/macros.c
 @@ -31,6 +31,7 @@
@@ -760,7 +760,7 @@ index 4de0373..0f96394 100644
  #include "grbl/task.h"
  
  #ifndef MACRO_STACK_DEPTH
-@@ -115,7 +116,11 @@ FLASHMEM static status_code_t onG65MacroError (status_code_t status_code)
+@@ -112,7 +113,11 @@ FLASHMEM static status_code_t onG65MacroError (status_code_t status_code)
      if(stack_idx >= 0) {
  
          char msg[40];
@@ -773,7 +773,7 @@ index 4de0373..0f96394 100644
          report_message(msg, Message_Warning);
  
          end_macro(true);
-@@ -381,16 +386,23 @@ FLASHMEM void fs_macros_init (void)
+@@ -376,16 +381,23 @@ FLASHMEM void fs_macros_init (void)
          { Setting_MacroATC_Options, Group_Toolchange, "Macro ATC options", NULL, Format_Bitfield, "Execute M6T0,Fail M6 if tc.macro not found", NULL, NULL, Setting_IsExtended, &settings.macro_atc_flags.value, NULL },
      };
  
@@ -798,7 +798,7 @@ index 4de0373..0f96394 100644
      };
  
 diff --git a/sdcard.c b/sdcard.c
-index d3b5d49..c627116 100644
+index 3a1cf92..83b3928 100644
 --- a/sdcard.c
 +++ b/sdcard.c
 @@ -21,6 +21,12 @@
@@ -853,7 +853,7 @@ index d3b5d49..c627116 100644
          report_message("SD card automount failed", Message_Info);
  }
  
-@@ -123,9 +137,72 @@ static bool sdcard_unmount (void)
+@@ -124,9 +138,72 @@ static bool sdcard_unmount (void)
      return device.fs == NULL;
  }
  
@@ -927,7 +927,7 @@ index d3b5d49..c627116 100644
  }
  
  FLASHMEM static status_code_t sd_cmd_unmount (sys_state_t state, char *args)
-@@ -137,7 +214,7 @@ FLASHMEM static void sd_detect (void *mount)
+@@ -138,7 +215,7 @@ FLASHMEM static void sd_detect (void *mount)
  {
      if((uint32_t)mount == 0)
          sdcard_unmount();
@@ -936,7 +936,7 @@ index d3b5d49..c627116 100644
          sdcard_mount();
  }
  
-@@ -218,8 +295,8 @@ FLASHMEM static void onReportOptions (bool newopt)
+@@ -219,8 +296,8 @@ FLASHMEM static void onReportOptions (bool newopt)
  FLASHMEM sdcard_events_t *sdcard_init (void)
  {
      PROGMEM static const sys_command_t sdcard_command_list[] = {
@@ -947,7 +947,7 @@ index d3b5d49..c627116 100644
      };
  
      static sys_commands_t sdcard_commands = {
-@@ -228,8 +305,8 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
+@@ -229,8 +306,8 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
      };
  
      PROGMEM static const status_detail_t status_detail[] = {
@@ -958,7 +958,7 @@ index d3b5d49..c627116 100644
      };
  
      static error_details_t error_details = {
-@@ -254,7 +331,7 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
+@@ -255,7 +332,7 @@ FLASHMEM sdcard_events_t *sdcard_init (void)
  
  FLASHMEM FATFS *sdcard_getfs (void)
  {
