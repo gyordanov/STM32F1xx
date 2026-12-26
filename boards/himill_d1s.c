@@ -68,9 +68,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.17-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.18-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.17"
+#define HIMILL_D1S_PLUGIN_VERSION "0.18"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -331,6 +331,13 @@ static void d1s_reset_diag_report (void)
     hal.stream.write(d1s_hex32(d1s_rd_get(D1S_RD_CSR_W)));
     hal.stream.write(",");
     hal.stream.write(uitoa(d1s_rd_get(D1S_RD_SEQ_W)));
+    hal.stream.write("]" ASCII_EOL);
+
+    // Motion feed: longest gap between step buffer refills while moving (ms, the buffer lasts 80 to 100), times it ran dry.
+    hal.stream.write("[MF:");
+    hal.stream.write(uitoa(st_feed_stats.max_gap_ms));
+    hal.stream.write(",");
+    hal.stream.write(uitoa(st_feed_stats.starved));
     hal.stream.write("]" ASCII_EOL);
 
     uint32_t fault = d1s_rd_get(D1S_RD_FAULT_W);

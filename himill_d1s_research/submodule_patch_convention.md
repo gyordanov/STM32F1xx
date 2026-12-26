@@ -92,3 +92,24 @@ Then make sure the parent commit tracks:
   board file follows.
 - Pause-on-SD injects `M0`, not `M1`: upstream M1 now only stops when optional
   stop is enabled.
+
+## v0.18 (branch `motion-fixes`, same base as v0.17)
+
+From the Flexi-HAL tree (github.com/gyordanov/STM32F4xx, `flexi-main`), in the cumulative grbl patch:
+
+- `aux_ctrl_get_fn()` tests the index before reading the table. gcc 7.2.1 dropped
+  the bound, so `driver_init()` scanned past the 3 entries for PB1 and PC4 until
+  a byte in RAM happened to be 0xFF. `-fno-aggressive-loop-optimizations` stays
+  on as well: check for two `cmp ...,#3` in the disassembly of `driver_init`.
+- Jerk limited moves (`ENABLE_JERK_ACCELERATION`), with ramps that take exactly
+  the planned distance. The stock ramps creep over the last 0.1 mm for seconds.
+  Jogs use them too. Settings `$800`-`$803`; the stored values from v0.17 are
+  10 x the acceleration (5000 for X and Y), the new defaults 10000/10000/5000/5000.
+- If the step buffer runs dry at speed: Alarm 3 and a message instead of a silent
+  stop with motion still queued.
+
+Outside the submodules: `Src/diskio.c` refills the step buffer while it waits for
+the SD card; `$I` has `[MF:<longest gap between refills, ms>,<times it ran dry>]`.
+The buffer lasts 80 to 100 ms.
+
+Test on the PC: `sh test/motion/run.sh`.

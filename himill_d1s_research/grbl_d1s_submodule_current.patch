@@ -789,6 +789,32 @@ index c883e13..32f1bd3 100644
              break;
      }
  
+diff --git a/pin_bits_masks.h b/pin_bits_masks.h
+index c1a8242..65e5d07 100644
+--- a/pin_bits_masks.h
++++ b/pin_bits_masks.h
+@@ -260,7 +260,7 @@ static inline aux_ctrl_t *aux_ctrl_get_fn (aux_gpio_t gpio)
+ 
+     if(sizeof(aux_ctrl) / sizeof(aux_ctrl_t)) {
+         uint_fast8_t idx;
+-        for(idx = 0; ctrl_pin == NULL && aux_ctrl[idx].gpio.pin != 0xFF && idx < sizeof(aux_ctrl) / sizeof(aux_ctrl_t); idx++) {
++        for(idx = 0; ctrl_pin == NULL && idx < sizeof(aux_ctrl) / sizeof(aux_ctrl_t) && aux_ctrl[idx].gpio.pin != 0xFF; idx++) {
+             if(aux_ctrl[idx].gpio.pin == gpio.pin && aux_ctrl[idx].gpio.port == gpio.port)
+                 ctrl_pin = &aux_ctrl[idx];
+         }
+diff --git a/planner.c b/planner.c
+index d8fb6ff..8677cde 100644
+--- a/planner.c
++++ b/planner.c
+@@ -535,7 +535,7 @@ bool plan_buffer_line (float *target, plan_line_data_t *pl_data)
+ //    block->acceleration_factor = pl_data->acceleration_factor;
+ #endif
+ #if ENABLE_JERK_ACCELERATION
+-    if((block->condition.jerk = !(block->condition.jog_motion || block->condition.system_motion || block->spindle.state.synchronized))) {
++    if((block->condition.jerk = !(block->condition.system_motion || block->spindle.state.synchronized))) {
+         block->max_acceleration = limit_acceleration_by_axis_maximum(unit_vec);
+         block->jerk = limit_jerk_by_axis_maximum(unit_vec);
+   #if ENABLE_ACCELERATION_PROFILES
 diff --git a/protocol.c b/protocol.c
 index 87a6c29..534ca25 100644
 --- a/protocol.c
@@ -1069,6 +1095,343 @@ index 45fe6a4..2f17e85 100644
      setting_remove_elements(Setting_ProbingFlags, mask, true);
  
      if(!settings.flags.settings_downgrade && settings.version.build != (GRBL_BUILD - 20000000UL)) {
+diff --git a/stepper.c b/stepper.c
+index 95b807d..7acbaaa 100644
+--- a/stepper.c
++++ b/stepper.c
+@@ -27,6 +27,9 @@
+ 
+ #include "hal.h"
+ #include "protocol.h"
++#include "motion_control.h"
++#include "report.h"
++#include "task.h"
+ #include "state_machine.h"
+ 
+ //#define MINIMIZE_PROBE_OVERSHOOT
+@@ -52,6 +55,13 @@ typedef union {
+ 
+ static bool stepping = false;
+ 
++#define ST_STARVED_MIN_SPEED 1.0f // mm/min, a planned stop ends at 0 give or take rounding
++
++static float exec_rate = 0.0f; // Speed at the end of the segment last handed to the motors (mm/min)
++static volatile uint32_t prep_ms = 0; // When st_prep_buffer() last ran
++static volatile bool all_prepped = true; // The segment buffer holds all there was to do, however fast it ends
++st_feed_stats_t st_feed_stats = {0};
++
+ // Holds the planner block Bresenham algorithm execution data for the segments in the segment
+ // buffer. Normally, this buffer is partially in-use, but, for the worst case scenario, it will
+ // never exceed the number of accessible stepper buffer segments (SEGMENT_BUFFER_SIZE-1).
+@@ -101,7 +111,12 @@ DCRAM static struct {
+     ramp_type_t ramp_type;      // Current segment ramp state
+ #if ENABLE_JERK_ACCELERATION
+     bool jerk;
+-    float last_accel;   // Acceleration of last computed segment.
++    float ramp_time;          // Jerk ramp in progress: its duration (min), 0 when none is
++    float ramp_t;             // time into it (min)
++    float ramp_mm;            // its length (mm)
++    float ramp_v0, ramp_dv;   // speed at the start and change of speed (mm/min)
++    float ramp_accel;         // peak acceleration (mm/min^2)
++    float ramp_edge;          // duration of the rise and of the fall of the acceleration (min)
+ #endif
+     float dt_remainder;
+     uint32_t steps_remaining;
+@@ -251,6 +266,19 @@ FLASHMEM void st_wake_up (void)
+     hal.stepper.wake_up();
+ }
+ 
++ISR_CODE static void ISR_FUNC(note_feed_gap)(void)
++{
++    uint32_t gap = hal.get_elapsed_ticks() - prep_ms;
++
++    if(gap > st_feed_stats.max_gap_ms)
++        st_feed_stats.max_gap_ms = gap;
++}
++
++static void report_starved (void *data)
++{
++    report_message("Motion buffer ran dry, position lost: home before continuing", Message_Warning);
++}
++
+ // Stepper shutdown
+ ISR_CODE void ISR_FUNC(st_go_idle)(void)
+ {
+@@ -494,6 +522,7 @@ ISR_CODE void ISR_FUNC(stepper_driver_interrupt_handler)(void)
+ 
+             // Initialize new step segment.
+             st.exec_segment = (segment_t *)segment_buffer.tail;
++            exec_rate = st.exec_segment->current_rate;
+ 
+             // Initialize step segment timing per step.
+             if(st.exec_segment->cycles_per_tick != cycles_per_tick)
+@@ -579,6 +608,16 @@ ISR_CODE void ISR_FUNC(stepper_driver_interrupt_handler)(void)
+             // Segment buffer empty. Shutdown.
+             st_go_idle();
+ 
++            // Out of segments at speed with motion left to prepare: the foreground was held up for longer than the
++            // buffer lasts. The motors stopped without decelerating and nothing would start the rest of the motion.
++            if(!all_prepped && exec_rate > ST_STARVED_MIN_SPEED && !sys.step_control.execute_hold &&
++                (pl_block || (!sys.step_control.execute_sys_motion && plan_get_current_block()))) {
++                st_feed_stats.starved++;
++                note_feed_gap();
++                mc_reset(); // Alarm 3, position lost
++                task_add_immediate(report_starved, NULL);
++            }
++
+             // Ensure pwm is set properly upon completion of rate-controlled motion.
+             if(st.exec_block && st.exec_block->dynamic_rpm && st.exec_block->spindle->cap.laser) {
+                 prep.current_spindle_rpm = 0.0f;
+@@ -874,6 +913,55 @@ FLASHMEM void st_parking_restore_buffer (void)
+     pl_block = NULL; // Set to reload next block.
+ }
+ 
++#if ENABLE_JERK_ACCELERATION
++
++// Speed ramps with limited jerk: the acceleration rises, may stay at its peak, and falls in the time that it rose.
++// The average speed of such a ramp is the mean of the first and the last, so time follows from the planner's distance,
++// and the ramp ends at the planned speed in the planned place: nothing is left to creep over or to stop dead from.
++
++static void jerk_ramp_start (float mm, float exit_speed, float max_accel)
++{
++    float v_sum = prep.current_speed + exit_speed;
++
++    prep.ramp_t = 0.0f;
++    prep.ramp_mm = mm;
++    prep.ramp_v0 = prep.current_speed;
++    prep.ramp_dv = exit_speed - prep.current_speed;
++    prep.ramp_time = v_sum > 0.0f && mm > 0.0f ? 2.0f * mm / v_sum : 0.0f;
++
++    if(prep.ramp_time > 0.0f) {
++        float mean = fabsf(prep.ramp_dv) / prep.ramp_time;
++        prep.ramp_accel = max(min(2.0f * mean, max_accel), mean);
++        prep.ramp_edge = prep.ramp_accel > 0.0f ? prep.ramp_time - fabsf(prep.ramp_dv) / prep.ramp_accel : 0.0f;
++    }
++}
++
++// Moves on in the ramp. Returns the distance to its end and updates the speed.
++static float jerk_ramp_advance (float time)
++{
++    float t = prep.ramp_t += time, dv, mm, left = prep.ramp_time - t;
++    float accel = prep.ramp_dv < 0.0f ? -prep.ramp_accel : prep.ramp_accel;
++
++    if(t < prep.ramp_edge) {
++        dv = 0.5f * accel * t * t / prep.ramp_edge;
++        mm = prep.ramp_mm - t * (prep.ramp_v0 + dv * (1.0f / 3.0f));
++    } else if(left < prep.ramp_edge) { // the rise in reverse, seen from the end
++        dv = 0.5f * accel * left * left / prep.ramp_edge;
++        mm = left * (prep.ramp_v0 + prep.ramp_dv - dv * (1.0f / 3.0f));
++        dv = prep.ramp_dv - dv;
++    } else {
++        float te = t - prep.ramp_edge, dv_edge = 0.5f * accel * prep.ramp_edge;
++        dv = dv_edge + accel * te;
++        mm = prep.ramp_mm - prep.ramp_edge * (prep.ramp_v0 + dv_edge * (1.0f / 3.0f)) - te * (prep.ramp_v0 + dv_edge + 0.5f * accel * te);
++    }
++
++    prep.current_speed = max(prep.ramp_v0 + dv, 0.0f);
++
++    return max(mm, 0.0f);
++}
++
++#endif
++
+ /* Prepares step segment buffer. Continuously called from main program.
+ 
+    The segment buffer is an intermediary buffer interface between the execution of steps
+@@ -889,6 +977,14 @@ FLASHMEM void st_parking_restore_buffer (void)
+ */
+ void st_prep_buffer (void)
+ {
++    static bool moving = false;
++
++    if(moving && stepping)
++        note_feed_gap();
++
++    prep_ms = hal.get_elapsed_ticks();
++    moving = stepping;
++
+     // Block step prep buffer, while in a suspend state and there is no suspend motion to execute.
+     if (sys.step_control.end_motion)
+         return;
+@@ -996,6 +1092,9 @@ void st_prep_buffer (void)
+              hold, override the planner velocities and decelerate to the target exit speed.
+             */
+             prep.mm_complete = 0.0f; // Default velocity profile complete at 0.0mm from end of block.
++#if ENABLE_JERK_ACCELERATION
++            prep.ramp_time = 0.0f;
++#endif
+             float inv_2_accel = 0.5f / pl_block->acceleration;
+ 
+             if (sys.step_control.execute_hold) { // [Forced Deceleration to Zero Velocity]
+@@ -1141,45 +1240,26 @@ void st_prep_buffer (void)
+                         mm_remaining -= time_var * (prep.current_speed - 0.5f * speed_var);
+                         prep.current_speed -= speed_var;
+                     }
+-#if ENABLE_JERK_ACCELERATION
+-                    prep.last_accel = 0.0f;  // reset acceleration variable to 0 for next accel ramp
+-#endif
+                     break;
+ 
+                 case Ramp_Accel:
+                     // NOTE: Acceleration ramp only computes during first do-while loop.
+ #if ENABLE_JERK_ACCELERATION
+                     if(prep.jerk) {
+-                        float accel_var = pl_block->jerk * time_var; // Delta acceleration
+-                        float time_to_jerk = prep.last_accel / pl_block->jerk;
+-                        //Distance to 0 acceleration at speed (mm == V(0)*T + 1/2 A0*T^2 + 1/6 J*T^3)
+-                        float jerk_rampdown = time_to_jerk * (prep.current_speed +
+-                                                              (0.5f * prep.last_accel * time_to_jerk) +
+-                                                                pl_block->jerk * time_to_jerk * time_to_jerk * (1.0f / 6.0f));
+-#ifdef JERK_LOG
+-                        jlog.data[jlog.idx].s0 = mm_remaining - prep.accelerate_until;
+-                        jlog.data[jlog.idx].v0 = prep.current_speed;
+-                        jlog.data[jlog.idx].a0 = prep.last_accel;
+-                        jlog.data[jlog.idx].da = jlog.idx == 0 ? prep.last_accel : (prep.last_accel - jlog.data[jlog.idx-1].a0);
+-                        jlog.data[jlog.idx].s = jerk_rampdown;
+-                        jlog.data[jlog.idx].t = time_to_jerk;
+-#endif
+-                        //Distance to 0 acceleration at speed (mm == V(0)*T + 1/2 A0*T^2 + 1/6 J*T^3)
+-                        if((mm_remaining - prep.accelerate_until) > jerk_rampdown) {
+-                            //+1.0f to avoid divide by 0 speed, minor effect on jerk ramp - ??
+-                            // Check if we are on ramp up or ramp down. Ramp down if distance to end of acceleration is less than distance needed to reach 0 acceleration.
+-                            // Then limit acceleration change by jerk up to max acceleration and update for next segment.
+-                            // Minimum acceleration jerk per time_var to ensure acceleration completes. Acceleration change at end of ramp is in acceptable jerk range.
+-                            prep.last_accel = min(prep.last_accel + accel_var, pl_block->max_acceleration);
+-                        } else {
+-#ifdef JERK_LOG
+-                            if(jlog.rd == 0) jlog.rd = jlog.idx;
+-                            jlog.data[jlog.idx].ramp_down = true;
+-#endif
+-                            prep.last_accel = max(prep.last_accel - accel_var, accel_var);
++                        if(prep.ramp_time == 0.0f)
++                            jerk_ramp_start(mm_remaining - prep.accelerate_until, prep.maximum_speed, pl_block->max_acceleration);
++                        if(prep.ramp_t + time_var < prep.ramp_time) {
++                            mm_remaining = prep.accelerate_until + jerk_ramp_advance(time_var);
++                            break;
+                         }
+-                        speed_var = prep.last_accel * time_var;
+-                    } else
++                        // End of acceleration ramp.
++                        time_var = prep.ramp_time - prep.ramp_t;
++                        prep.ramp_time = 0.0f;
++                        mm_remaining = prep.accelerate_until; // NOTE: 0.0 at EOB
++                        prep.ramp_type = mm_remaining == prep.decelerate_after ? Ramp_Decel : Ramp_Cruise;
++                        prep.current_speed = prep.maximum_speed;
++                        break;
++                    }
+ #endif // ENABLE_JERK_ACCELERATION
+                     speed_var = pl_block->acceleration * time_var;
+ 
+@@ -1190,14 +1270,6 @@ void st_prep_buffer (void)
+                         time_var = 2.0f * (pl_block->millimeters - mm_remaining) / (prep.current_speed + prep.maximum_speed);
+                         prep.ramp_type = mm_remaining == prep.decelerate_after ? Ramp_Decel : Ramp_Cruise;
+                         prep.current_speed = prep.maximum_speed;
+-#if ENABLE_JERK_ACCELERATION
+-                        if(prep.jerk) {
+-                            prep.last_accel = 0.0f;  // reset acceleration variable to 0 for next accel ramp
+-#ifdef JERK_LOG
+-                            if(prep.ramp_type == Ramp_Decel) jlog.d = jlog.idx;
+-#endif
+-                        }
+-#endif // ENABLE_JERK_ACCELERATION
+                     } else // Acceleration only.
+                         prep.current_speed += speed_var;
+ #ifdef JERK_LOG
+@@ -1229,34 +1301,20 @@ void st_prep_buffer (void)
+                     // NOTE: mm_var used as a misc worker variable to prevent errors when near zero speed.
+ #if ENABLE_JERK_ACCELERATION
+                     if(prep.jerk) {
+-                        float accel_var = pl_block->jerk * time_var; // Delta acceleration
+-                        float time_to_jerk = prep.last_accel == 0.0f ? accel_var : (prep.last_accel / pl_block->jerk);
+-                        float jerk_rampdown = prep.exit_speed +
+-                                               time_to_jerk * (prep.last_accel -
+-                                                               (0.5f * pl_block->jerk * time_to_jerk)); // Speedpoint to start ramping down deceleration. (V = a * t - 1/2 j * t^2)
+-#ifdef JERK_LOG
+-                        jlog.data[jlog.idx].s0 = prep.decelerate_after - mm_remaining;
+-                        jlog.data[jlog.idx].v0 = prep.current_speed;
+-                        jlog.data[jlog.idx].a0 = prep.last_accel;
+-                        jlog.data[jlog.idx].da = jlog.idx == 0 ? prep.last_accel : (prep.last_accel - jlog.data[jlog.idx-1].a0);
+-                        jlog.data[jlog.idx].s = jerk_rampdown;
+-                        jlog.data[jlog.idx].t = time_to_jerk;
+-#endif
+-                        if(prep.current_speed > jerk_rampdown) {
+-                            // Check if we are on ramp up or ramp down. Ramp down if speed is less than speed needed for reaching 0 acceleration.
+-                            // Then limit acceleration change by jerk up to max acceleration and update for next segment.
+-                            // Minimum acceleration of jerk per time_var to ensure deceleration completes. Acceleration change at end of ramp is in acceptable jerk range.
+-                            prep.last_accel = min(prep.last_accel + accel_var, pl_block->max_acceleration);
+-                        } else {
+-#ifdef JERK_LOG
+-                            if(jlog.ru == 0) jlog.ru = jlog.idx;
+-                            jlog.data[jlog.idx].ramp_down = true;
+-#endif
+-                            prep.last_accel = max(prep.last_accel - accel_var, accel_var);
++                        if(prep.ramp_time == 0.0f)
++                            jerk_ramp_start(mm_remaining - prep.mm_complete, prep.exit_speed, pl_block->max_acceleration);
++                        if(prep.ramp_t + time_var < prep.ramp_time) {
++                            mm_remaining = prep.mm_complete + jerk_ramp_advance(time_var);
++                            break;
+                         }
+-                        speed_var = prep.last_accel * time_var; // Used as delta speed (mm/min)
+-                    } else
+-#endif //ENABLE_JERK_ACCELERATION
++                        // At end of block or end of forced-deceleration.
++                        time_var = prep.ramp_time - prep.ramp_t;
++                        prep.ramp_time = 0.0f;
++                        mm_remaining = prep.mm_complete;
++                        prep.current_speed = prep.exit_speed;
++                        break;
++                    }
++#endif // ENABLE_JERK_ACCELERATION
+                     speed_var = pl_block->acceleration * time_var; // Used as delta speed (mm/min)
+ 
+                     if (prep.current_speed > speed_var) { // Check if at or below zero speed.
+@@ -1269,12 +1327,6 @@ void st_prep_buffer (void)
+                         }
+                     }
+                     // Otherwise, at end of block or end of forced-deceleration.
+-#if ENABLE_JERK_ACCELERATION
+-                    if(prep.jerk) {
+-                        time_var = 2.0f * (mm_remaining - prep.mm_complete) / (prep.current_speed + prep.exit_speed);
+-//                        prep.last_accel = 0.0f;  // reset acceleration variable to 0 for next accel ramp
+-                    } else
+-#endif
+                     time_var = 2.0f * (mm_remaining - prep.mm_complete) / (prep.current_speed + prep.exit_speed);
+ 
+                     mm_remaining = prep.mm_complete;
+@@ -1416,6 +1468,8 @@ if(jlog.idx < sizeof(jlog.data) - 1 && prep.ramp_type != Ramp_Cruise) {
+         prep_segment->current_rate = prep.current_speed;
+         prep_segment->ramp_type = prep.ramp_type;
+ 
++        all_prepped = false;
++
+         // Segment complete! Increment segment pointer, so stepper ISR can immediately execute it.
+         segment_buffer.head = segment_buffer.head->next;
+ 
+@@ -1447,6 +1501,7 @@ if(jlog.idx < sizeof(jlog.data) - 1 && prep.ramp_type != Ramp_Cruise) {
+                 }
+                 pl_block = NULL; // Set pointer to indicate check and load next planner block.
+                 plan_discard_current_block();
++                all_prepped = plan_get_current_block() == NULL;
+             }
+         }
+     }
+diff --git a/stepper.h b/stepper.h
+index 57a1c68..31261f2 100644
+--- a/stepper.h
++++ b/stepper.h
+@@ -163,4 +163,12 @@ offset_id_t st_get_offset_id (void);
+ axes_signals_t st_get_enable_out (void);
+ motion_mode_t st_get_motion_mode (void);
+ 
++// How well st_prep_buffer() keeps the step segment buffer filled.
++typedef struct {
++    uint32_t max_gap_ms;        // longest time between two calls while moving
++    volatile uint32_t starved;  // times the buffer ran dry in the middle of a motion
++} st_feed_stats_t;
++
++extern st_feed_stats_t st_feed_stats;
++
+ #endif
 diff --git a/strutils.c b/strutils.c
 index 202b765..6b8f02a 100644
 --- a/strutils.c
