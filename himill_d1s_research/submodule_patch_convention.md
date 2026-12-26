@@ -113,3 +113,18 @@ the SD card; `$I` has `[MF:<longest gap between refills, ms>,<times it ran dry>]
 The buffer lasts 80 to 100 ms.
 
 Test on the PC: `sh test/motion/run.sh`.
+
+## v0.19 (branch `sd-fast`, submodules as in v0.18)
+
+Only `Src/diskio.c`, `Src/sd_stats.h` and `$I`; no submodule changes.
+
+- SD card at 9 MHz instead of 1.1 MHz (`FATFS_SPI_PRESCALER`), with checksums in both
+  directions (CMD59). A failed transfer is repeated up to 4 times, each time one clock
+  step slower, down to 1.1 MHz. Full speed is back at the next mount. A card that
+  refuses checksums stays at 1.1 MHz.
+- `spi_xchg()` waits for the received byte before it sends the next. The helpers before
+  it could have two bytes on the way, and an interrupt at the wrong moment lost one.
+  Do not go back to waiting for TXE only: `test/sd_card` fails with it.
+- `$I`: `[SDC:<clock in kHz>,<1: checked>,<failed transfers since power on>,<longest wait, ms>]`.
+
+Test on the PC: `sh test/sd_card/run.sh`.

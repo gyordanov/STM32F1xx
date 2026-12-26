@@ -33,6 +33,7 @@
 #include "diskio.h"
 #include "grbl/stream_file.h"
 #include "grbl/vfs.h"
+#include "sd_stats.h"
 #include "sdcard/sdcard.h"
 
 #ifndef D1S_DISKIO_DIAG_ENABLE
@@ -68,9 +69,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.18-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.19-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.18"
+#define HIMILL_D1S_PLUGIN_VERSION "0.19"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -338,6 +339,15 @@ static void d1s_reset_diag_report (void)
     hal.stream.write(uitoa(st_feed_stats.max_gap_ms));
     hal.stream.write(",");
     hal.stream.write(uitoa(st_feed_stats.starved));
+    hal.stream.write("]" ASCII_EOL);
+
+    // SD card: clock in kHz, transfers checked, failed transfers, longest wait for the card (ms).
+    hal.stream.write("[SDC:");
+    hal.stream.write(uitoa(sd_stats.khz));
+    hal.stream.write(sd_stats.crc ? ",1," : ",0,");
+    hal.stream.write(uitoa(sd_stats.errors));
+    hal.stream.write(",");
+    hal.stream.write(uitoa(sd_stats.wait_ms));
     hal.stream.write("]" ASCII_EOL);
 
     uint32_t fault = d1s_rd_get(D1S_RD_FAULT_W);
