@@ -476,19 +476,15 @@ Decided / done since previous notes:
 
 Still on the list:
 
-0. **`$450` toolsetter cleaning is unsafe as written** (`himill_clean_toolsetter`,
-   default Off). It runs on M6 before the change, with the OLD tool still in the
-   spindle and before the G30 move. That order is right: the hover height needs a
-   known tool length, and a new tool is not measured yet. To fix before anyone
-   is told to use it:
-   - **Skip it when the current tool is the 3D probe (T32).** There is no check,
-     so changing from the probe to a cutter spins the probe at 13000 RPM.
-   - **Lift Z to home first**, then XY, then down. It is one diagonal rapid from
-     wherever the program left the tool.
-   - **Finish at Z home above the starting XY.** `tool_change()` saves the
-     position after cleaning, so with restore on (`$346` bit 0) the mill returns
-     to 5 mm above the toolsetter instead of to the job, and the next XY rapid
-     crosses the table that low.
+0. **`$450` toolsetter cleaning (v0.20) needs a hardware test**, plain bit first.
+   On M6, before the change and with the OLD tool: Z home, over the toolsetter,
+   down to 5 mm above it, 13000 RPM for 3 s, Z home, back above the job's XY.
+   Then the normal change runs (G30, swap, measure, return).
+   - Skipped for the 3D probe (T32), T0, laser mode, not homed, or a tool that
+     the last tool change did not measure (also after M61, G49 or a restart).
+   - It must not end at G30: with restore on (`$346` bit 0) a program that only
+     moves Z after M6 would plunge there.
+   - Host test: `test/toolsetter_clean/run.sh`.
 1. **WS2812 toolchange indicator hardware validation** — RGB state
    output and M150 are compiled in; still test the internal LED path
    during an actual toolchange wait-for-cycle-resume sequence.

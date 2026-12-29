@@ -18,6 +18,7 @@
 
 #if defined(BOARD_HIMILL_D1S)
 
+#include <math.h>
 #include <string.h>
 #include "grbl/hal.h"
 #include "grbl/gcode.h"
@@ -69,9 +70,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.19-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.20-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.19"
+#define HIMILL_D1S_PLUGIN_VERSION "0.20"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -3075,21 +3076,14 @@ static void himill_stream_changed (void)
 
 // ---- Toolsetter cleaning before M6 ----
 //
-// $450=1 → before each M6 (after the first one of a session) hover the
-// spindle 5 mm above the toolsetter at G59.3 X/Y, run S13000 for 3 s,
-// stop. The spindle airflow blows aluminium chips off the toolsetter so
-// the standard $341=3 probe has a clean reference. Skipped on the first
-// toolchange (no TLR captured yet ⇒ haven't cut anything ⇒ nothing to
-// clean). Default Off — only enable if the tester actually needs it.
-//
-// Coords are read live from G59.3, which is seeded to D1S factory
-// defaults at boot/$RST by seed_himill_coord_defaults() below.
-// RPM/dwell/lift are compile-time constants today; promote to settings
-// later if testers report different needs.
+// $450=1: at the start of a tool change, with the old tool still in, blow
+// chips off the toolsetter with the spindle's airflow. The hover height comes
+// from the old tool's own measurement; without one there is no cleaning.
 
 #define HIMILL_CLEAN_RPM      13000.0f
 #define HIMILL_CLEAN_DWELL_S  3.0f
 #define HIMILL_CLEAN_Z_LIFT   5.0f
+#define HIMILL_PROBE_TOOL     32 // the 3D probe, never spin it
 
 #define HIMILL_PROFILE_STATUS_REPORT_MASK       6143
 #define HIMILL_PROFILE_FS_OPTIONS               3
@@ -3111,6 +3105,7 @@ typedef struct {
 static himill_settings_t himill_settings;
 static nvs_address_t himill_nvs_address;
 static on_tool_selected_ptr on_tool_selected;
+static on_tool_changed_ptr on_tool_changed;
 
 static void himill_settings_set_defaults (void)
 {
@@ -3424,46 +3419,86 @@ static setting_details_t himill_setting_details = {
     .restore = himill_settings_restore
 };
 
-static void himill_clean_toolsetter (tool_data_t *tool)
+// Tool measured by the last tool change, and the machine Z where it triggered the toolsetter.
+static struct {
+    tool_id_t tool_id; // 0 = none
+    float z;
+} himill_measured;
+
+static float himill_toolsetter_z (void)
 {
-    coord_system_data_t g59_3;
+    return (float)sys.tlo_reference[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm + gc_state.modal.tool_length_offset[Z_AXIS];
+}
+
+// Comparing with the probe position rejects a tool that was set but not measured (M61, failed touch-off).
+static void himill_tool_changed (tool_data_t *tool)
+{
+    himill_measured.z = (float)sys.probe_position[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
+    himill_measured.tool_id = state_get() == STATE_TOOL_CHANGE &&
+                              (sys.tlo_reference_set.mask & bit(Z_AXIS)) &&
+                              fabsf(himill_measured.z - himill_toolsetter_z()) < 0.05f ? tool->tool_id : 0;
+
+    if (on_tool_changed)
+        on_tool_changed(tool);
+}
+
+static bool himill_clean_allowed (tool_data_t *next)
+{
+    tool_id_t current = gc_state.tool->tool_id;
+
+    return (himill_settings.flags & HIMILL_SETTING_CLEAN_ENABLE) &&
+           settings.tool_change.mode == ToolChange_SemiAutomatic &&
+           settings.mode == Mode_Standard && !laser_mode_active &&
+           (sys.homed.mask & (X_AXIS_BIT|Y_AXIS_BIT|Z_AXIS_BIT)) == (X_AXIS_BIT|Y_AXIS_BIT|Z_AXIS_BIT) &&
+           current != HIMILL_PROBE_TOOL && current != next->tool_id &&
+           current != 0 && current == himill_measured.tool_id &&
+           (sys.tlo_reference_set.mask & bit(Z_AXIS)) &&
+           fabsf(himill_measured.z - himill_toolsetter_z()) < 0.05f;
+}
+
+// Z home, then XY, then down to z.
+static bool himill_clean_move (float x, float y, float z)
+{
     plan_line_data_t plan_data;
     float target[N_AXIS];
 
-    if (!(himill_settings.flags & HIMILL_SETTING_CLEAN_ENABLE))
-        goto chain;
-    // Skip on first M6 of the session: no TLR yet ⇒ nothing has been cut
-    // yet ⇒ no chips to blow off.
-    if (!(sys.tlo_reference_set.mask & bit(Z_AXIS)))
-        goto chain;
-    if (!settings_read_coord_data(CoordinateSystem_G59_3, &g59_3))
-        goto chain;
-
-    // clean_z = TLR + current TLO + 5 mm  (machine coords).
-    // TLR is stored as steps; convert via Z's steps/mm.
-    float tlr_mm = (float)sys.tlo_reference[Z_AXIS] / settings.axis[Z_AXIS].steps_per_mm;
-    float clean_z = tlr_mm + gc_state.modal.tool_length_offset[Z_AXIS] + HIMILL_CLEAN_Z_LIFT;
-
-    system_convert_array_steps_to_mpos(target, sys.position);
-    target[X_AXIS] = g59_3.coord.values[X_AXIS];
-    target[Y_AXIS] = g59_3.coord.values[Y_AXIS];
-    target[Z_AXIS] = clean_z;
-
     plan_data_init(&plan_data);
     plan_data.condition.rapid_motion = On;
+    system_convert_array_steps_to_mpos(target, sys.position);
 
+    target[Z_AXIS] = sys.home_position[Z_AXIS];
     if (!mc_line(target, &plan_data))
-        goto chain;
-    if (!protocol_buffer_synchronize())
-        goto chain;
+        return false;
+    target[X_AXIS] = x;
+    target[Y_AXIS] = y;
+    if (!mc_line(target, &plan_data))
+        return false;
+    target[Z_AXIS] = z;
 
-    spindle_t *sp = gc_spindle_get(-1);
-    if (sp && sp->hal) {
-        spindle_state_t on  = { .on = 1 };
-        spindle_state_t off = { 0 };
-        spindle_set_state(sp->hal, on, HIMILL_CLEAN_RPM);
+    return mc_line(target, &plan_data) && protocol_buffer_synchronize();
+}
+
+// Ends at Z home above the starting XY: tool_change() resumes the job from where this leaves the machine.
+static void himill_clean_toolsetter (tool_data_t *tool)
+{
+    float start[N_AXIS];
+    coord_system_data_t g59_3;
+    spindle_t *spindle = gc_spindle_get(-1);
+
+    if (himill_clean_allowed(tool) && spindle && spindle->hal &&
+         settings_read_coord_data(CoordinateSystem_G59_3, &g59_3) &&
+          protocol_buffer_synchronize()) {
+
+        system_convert_array_steps_to_mpos(start, sys.position);
+        if (!himill_clean_move(g59_3.coord.values[X_AXIS], g59_3.coord.values[Y_AXIS],
+                                min(himill_measured.z + HIMILL_CLEAN_Z_LIFT, sys.home_position[Z_AXIS])))
+            goto chain;
+
+        spindle_set_state(spindle->hal, (spindle_state_t){ .on = On }, HIMILL_CLEAN_RPM);
         delay_sec(HIMILL_CLEAN_DWELL_S, DelayMode_Dwell);
-        spindle_set_state(sp->hal, off, 0.0f);
+        if (spindle_set_state(spindle->hal, (spindle_state_t){0}, 0.0f) &&
+             himill_clean_move(start[X_AXIS], start[Y_AXIS], sys.home_position[Z_AXIS]))
+            sync_position();
     }
 
 chain:
@@ -3539,6 +3574,8 @@ void board_init (void)
     if ((himill_nvs_address = nvs_alloc(sizeof(himill_settings_t)))) {
         on_tool_selected      = grbl.on_tool_selected;
         grbl.on_tool_selected = himill_clean_toolsetter;
+        on_tool_changed       = grbl.on_tool_changed;
+        grbl.on_tool_changed  = himill_tool_changed;
         settings_register(&himill_setting_details);
     }
 
