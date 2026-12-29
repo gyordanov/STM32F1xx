@@ -464,7 +464,15 @@ Decided / done since previous notes:
 - Laser routing — `[LASER_MODE:0|1]` ships in firmware (PB0 TIM3_CH3 + PC5).
 - Rotary axis — wired and exercised; user has the rotary working.
 - Stream mux completeness — fixed (jog cancel, $esh long output).
-- Toolsetter chip-cleanup — `$450=1` opt-in hook landed.
+- **`$450` toolsetter cleaning made safe (v0.20)** — tested on the mill 2026-12-29.
+  On M6, before the change and with the OLD tool: Z home, over the toolsetter,
+  down to 5 mm above it, 13000 RPM for 3 s, Z home, back above the job's XY.
+  Then the normal change runs (G30, swap, measure, return).
+  - Skipped for the 3D probe (T32), T0, laser mode, not homed, or a tool that
+    the last tool change did not measure (also after M61, G49 or a restart).
+  - It must not end at G30: with restore on (`$346` bit 0) a program that only
+    moves Z after M6 would plunge there.
+  - Host test: `test/toolsetter_clean/run.sh`.
 - Y axis direction — `$3=2` + `$23=1` bake mirrors stock D1S.
 - **First-boot preset** — done in firmware via `seed_himill_coord_
   defaults()` (NVS seed, no SD macro). Covers fresh flash, `$RST=*`,
@@ -476,15 +484,6 @@ Decided / done since previous notes:
 
 Still on the list:
 
-0. **`$450` toolsetter cleaning (v0.20) needs a hardware test**, plain bit first.
-   On M6, before the change and with the OLD tool: Z home, over the toolsetter,
-   down to 5 mm above it, 13000 RPM for 3 s, Z home, back above the job's XY.
-   Then the normal change runs (G30, swap, measure, return).
-   - Skipped for the 3D probe (T32), T0, laser mode, not homed, or a tool that
-     the last tool change did not measure (also after M61, G49 or a restart).
-   - It must not end at G30: with restore on (`$346` bit 0) a program that only
-     moves Z after M6 would plunge there.
-   - Host test: `test/toolsetter_clean/run.sh`.
 1. **WS2812 toolchange indicator hardware validation** — RGB state
    output and M150 are compiled in; still test the internal LED path
    during an actual toolchange wait-for-cycle-resume sequence.
