@@ -70,9 +70,9 @@ extern uint32_t diskio_d1s_diagnostics (void);
 #define D1S_MPG_GATE_ENABLE 0
 #endif
 #if D1S_CTRLDBG_ENABLE
-#define HIMILL_D1S_PLUGIN_VERSION "0.20-ctrldbg"
+#define HIMILL_D1S_PLUGIN_VERSION "0.21-ctrldbg"
 #else
-#define HIMILL_D1S_PLUGIN_VERSION "0.20"
+#define HIMILL_D1S_PLUGIN_VERSION "0.21"
 #endif
 #define D1S_PROBE_PROTECT_POLL_MS 10U
 #define D1S_PROBE_PROTECT_SAMPLES 2U
@@ -96,12 +96,6 @@ static on_report_handlers_init_ptr on_report_handlers_init;
 static on_realtime_report_ptr  on_realtime_report;
 static status_message_ptr      on_status_message;
 static uint32_t d1s_probe_protect_last_ms = 0;
-static uint8_t d1s_probe_protect_samples = 0;
-// Protection arms only after the probe pin has read clear since the last probe
-// cycle, so a G38 that stops in contact isn't misread as a crash. Default off
-// is fail-safe: it self-arms on the first clear reading during normal motion.
-static bool d1s_probe_protect_armed = false;
-
 extern void *_sbrk (int incr);
 
 static uint32_t himill_get_free_mem (void)
@@ -1753,31 +1747,44 @@ static void himill_sd_lock_poll (void)
 }
 #endif
 
+typedef struct {
+    bool armed;         // input has read clear since the last touch we ignored
+    uint8_t samples;
+} d1s_touch_guard_t;
+
+static d1s_touch_guard_t d1s_probe_guard, d1s_toolsetter_guard;
+
+// Returns true when a touch began during guarded motion. A touch already there
+// beforehand (unplugged probe reads touched, tool resting on it) is ignored until clear.
+static bool d1s_touch_guard (d1s_touch_guard_t *guard, bool touched, bool guarded, bool held)
+{
+    if(!touched)
+        guard->armed = true;
+    else if(!guarded && !held)
+        guard->armed = false;
+
+    if(!(touched && guarded && guard->armed)) {
+        guard->samples = 0;
+        return false;
+    }
+
+    if(++guard->samples < D1S_PROBE_PROTECT_SAMPLES)
+        return false;
+
+    guard->samples = 0;
+
+    return true;
+}
+
 static void himill_probe_protection_poll (sys_state_t state)
 {
     if(!settings.probe.enable_protection || !hal.get_elapsed_ticks ||
-        !hal.probe.is_triggered || !hal.control.interrupt_callback) {
-        d1s_probe_protect_samples = 0;
+        !hal.probe.is_triggered || !hal.control.interrupt_callback)
         return;
-    }
 
-    // Disarm protection while a probe cycle is active. A G38 that stops AT
-    // contact leaves the probe still triggered after sys.probing_state has
-    // returned to Off (the machine is briefly still in CYCLE for the sender's
-    // back-off rapid before the pin clears). Reading that legitimate post-probe
-    // contact as a crash is what false-fired Alarm 13 mid-probe. Protection
-    // re-arms only once the pin reads clear again (below), so back-off speed
-    // and decel timing no longer matter.
-    if(sys.probing_state != Probing_Off)
-        d1s_probe_protect_armed = false;
-
-    if(sys.probing_state != Probing_Off ||
-        gc_state.flags.tool_change || !(state & (STATE_CYCLE|STATE_JOG))
-#if FS_ENABLE & FS_SDCARD
-        || himill_sd_job_active()
-#endif
-    ) {
-        d1s_probe_protect_samples = 0;
+    // A G38 stops in contact and the sender then backs off with a normal move.
+    if(sys.probing_state != Probing_Off) {
+        d1s_probe_guard = d1s_toolsetter_guard = (d1s_touch_guard_t){0};
         return;
     }
 
@@ -1787,34 +1794,23 @@ static void himill_probe_protection_poll (sys_state_t state)
 
     d1s_probe_protect_last_ms = now;
 
-    // 3D probe (PB2): guarded only while the spindle is off — a spinning tool
-    // is expected to be in contact with stock. Toolsetter (PA1): guarded
-    // regardless of spindle state — a drag knife (or any tool) driven into the
-    // bed toolsetter outside a toolchange is always a crash. The legitimate
-    // toolsetter tap during an M6 touch-off runs as a probing cycle ($341=3
-    // semi-auto, toolsetter_auto_select), so it is already excluded above via
-    // sys.probing_state. is_triggered() reads each probe by id (independent of
-    // the selected probe), so the toolsetter is seen even when not selected.
-    bool triggered = (!spindle_is_on() && hal.probe.is_triggered(Probe_Default))
-                     || (hal.driver_cap.toolsetter && hal.probe.is_triggered(Probe_Toolsetter));
+    bool held = state == STATE_HOLD;
+    bool moving = (state & (STATE_CYCLE|STATE_JOG)) && !gc_state.flags.tool_change;
+#if FS_ENABLE & FS_SDCARD
+    moving = moving && !himill_sd_job_active();
+#endif
 
-    if(!triggered) {
-        d1s_probe_protect_armed = true;
-        d1s_probe_protect_samples = 0;
-        return;
-    }
+    // The 3D probe is guarded only with the spindle off; the toolsetter always,
+    // since any tool driven into it outside a tool change is a crash.
+    bool probe = d1s_touch_guard(&d1s_probe_guard, hal.probe.is_triggered(Probe_Default),
+                                  moving && !spindle_is_on(), held);
+    bool toolsetter = hal.driver_cap.toolsetter &&
+                       d1s_touch_guard(&d1s_toolsetter_guard, hal.probe.is_triggered(Probe_Toolsetter), moving, held);
 
-    // Triggered but not yet re-armed = the probe is still resting in contact
-    // from the cycle that just finished. Ignore until it reads clear once.
-    if(!d1s_probe_protect_armed) {
-        d1s_probe_protect_samples = 0;
-        return;
-    }
-
-    if(++d1s_probe_protect_samples < D1S_PROBE_PROTECT_SAMPLES)
+    if(!(probe || toolsetter))
         return;
 
-    d1s_probe_protect_samples = 0;
+    report_message(toolsetter ? "Toolsetter touched" : "3D probe touched", Message_Warning);
 
     control_signals_t signals = {0};
     if(hal.control.get_state)

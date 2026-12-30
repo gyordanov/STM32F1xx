@@ -476,6 +476,13 @@ Decided / done since previous notes:
   - It must not end at G30: with restore on (`$346` bit 0) a program that only
     moves Z after M6 would plunge there.
   - Host test: `test/toolsetter_clean/run.sh`.
+- **False Alarm 13 with no 3D probe plugged in — fixed (v0.21)**, retested on the
+  mill 2026-12-30. An unplugged probe input reads touched (`Pn:P`). v0.19/v0.20
+  armed the protection while the spindle/laser was on without reading that
+  input, so the first move after `M5` alarmed, and `$X` or a reset did not help
+  (workaround there: `$65=10`). Each input now arms only on a real clear
+  reading, and a touch already present before a move is ignored.
+  - Host test: `test/probe_guard/run.sh`.
 - Y axis direction — `$3=2` + `$23=1` bake mirrors stock D1S.
 - **First-boot preset** — done in firmware via `seed_himill_coord_
   defaults()` (NVS seed, no SD macro). Covers fresh flash, `$RST=*`,
