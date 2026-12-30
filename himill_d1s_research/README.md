@@ -22,7 +22,10 @@ starting point for any future debugging session.
 - **MCU:** STM32F103RCT6 (LQFP-64, 256 KB flash, 48 KB SRAM, 8 MHz HSE)
 - **Coprocessor:** ESP32-D0WD running ESP3D 3.0.0.b1 (HMD1-1.0.2 fork)
 - **Connection between them:** USART2 (PA2 TX / PA3 RX) at 115200 baud, raw bytes
-- **Drivers:** TMC2208/2209 in standalone mode (PD2 toggles silent ↔ fast)
+- **Drivers:** Trinamic TMC22xx in standalone mode (PD2 toggles silent ↔ fast).
+  Exact chip unknown: one glued heatsink covers all four. Likely TMC2209, or
+  TMC2225/2226: 1600 steps/mm with a 4 mm screw lead and 1.8° motors (assumed)
+  is 32 microsteps, which a TMC2208 cannot be pin-set to.
 - **Bootloader:** HiMill custom at 0x08000000 (16 KB used, 32 KB reserved)
 - **App:** at 0x08008000 (verified from MaxMake reset vector 0x08008148)
 
