@@ -477,7 +477,7 @@ Decided / done since previous notes:
     moves Z after M6 would plunge there.
   - Host test: `test/toolsetter_clean/run.sh`.
 - **False Alarm 13 with no 3D probe plugged in — fixed (v0.21)**, retested on the
-  mill 2026-12-30. An unplugged probe input reads touched (`Pn:P`). v0.19/v0.20
+  mill 2026-12-30. An unplugged probe input reads touched (`Pn:P`). v0.20 and older
   armed the protection while the spindle/laser was on without reading that
   input, so the first move after `M5` alarmed, and `$X` or a reset did not help
   (workaround there: `$65=10`). Each input now arms only on a real clear
