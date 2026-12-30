@@ -1674,6 +1674,35 @@ static void laser_pwm_deinit (void)
     HAL_GPIO_Init(GPIOB, &gpio);
 }
 
+static void laser_route (bool to_laser)
+{
+    if(to_laser == laser_mode_active)
+        return;
+
+    // The realtime mirror must never run on a half-configured timer.
+    if(to_laser) {
+        laser_pwm_init();
+        laser_mode_active = true;
+    } else {
+        laser_mode_active = false;
+        laser_pwm_deinit();
+    }
+}
+
+// Applies $32 at power-on and when it changes; [LASER_MODE] can still override it.
+// Waits for the output to be off so power never jumps to the other head.
+static void laser_follow_setting (void)
+{
+    static bool applied = false;
+
+    bool wanted = settings.mode == Mode_Laser;
+
+    if(wanted != applied && !spindle_is_on()) {
+        applied = wanted;
+        laser_route(wanted);
+    }
+}
+
 static inline void laser_pwm_mirror (void)
 {
     // Copy spindle PWM duty cycle (TIM4_CH3) to laser PWM (TIM3_CH3).
@@ -1988,6 +2017,8 @@ static void himill_poll_buttons (sys_state_t state)
     button_pb1_prev_pressed = pb1_pressed;
 
     d1s_ctrl_dbg_flush(state);
+
+    laser_follow_setting();
 
     // Laser-mode mirror: copy spindle PWM duty + enable to laser hardware
     // so M3/M5/spindle commands drive PB0/PC5 in lock-step with PB8/PB9.
@@ -2974,18 +3005,12 @@ static status_code_t himill_user_command (char *line)
     // The user is responsible for physically connecting only one head
     // at a time (CNC motor OR laser).
     if (strcmp(line, "[LASER_MODE:1]") == 0) {
-        if (!laser_mode_active) {
-            laser_pwm_init();
-            laser_mode_active = true;
-        }
+        laser_route(true);
         hal.stream.write_all("[MSG:Laser ON]" ASCII_EOL);
         return Status_OK;
     }
     if (strcmp(line, "[LASER_MODE:0]") == 0) {
-        if (laser_mode_active) {
-            laser_mode_active = false;
-            laser_pwm_deinit();
-        }
+        laser_route(false);
         hal.stream.write_all("[MSG:Laser OFF]" ASCII_EOL);
         return Status_OK;
     }
@@ -3512,6 +3537,7 @@ static void on_report_options_himill (bool newopt)
         if (himill_settings.magic != HIMILL_SETTINGS_MAGIC)
             hal.stream.write(" ERR:SET");
         hal.stream.write("]" ASCII_EOL);
+        hal.stream.write(laser_mode_active ? "[LASER:1]" ASCII_EOL : "[LASER:0]" ASCII_EOL);
         d1s_report_uptime();
         d1s_reset_diag_report();
     }

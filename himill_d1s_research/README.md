@@ -476,6 +476,10 @@ Decided / done since previous notes:
   - It must not end at G30: with restore on (`$346` bit 0) a program that only
     moves Z after M6 would plunge there.
   - Host test: `test/toolsetter_clean/run.sh`.
+- **Laser routing follows `$32` (v0.21)**, tested across a power cycle 2026-12-30.
+  Before, `[LASER_MODE:1]` was lost at power-off while `$32=1` stayed saved, so
+  the laser looked dead and M3 drove the spindle output. `[LASER_MODE]` still
+  overrides by hand (Rayforge uses it); `$I` shows the real routing as `[LASER:0/1]`.
 - **False Alarm 13 with no 3D probe plugged in — fixed (v0.21)**, retested on the
   mill 2026-12-30. An unplugged probe input reads touched (`Pn:P`). v0.20 and older
   armed the protection while the spindle/laser was on without reading that
